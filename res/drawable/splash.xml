@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown while the app starts: the Road Rage logo on the game's navy. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><color android:color="#FF0B1626" /></item>
+    <item><bitmap android:src="@drawable/splash_logo" android:gravity="center" /></item>
+</layer-list>
