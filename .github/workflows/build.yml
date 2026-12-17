@@ -40,14 +40,17 @@ jobs:
       - name: Play bundle
         run: ./build-bundle.sh
 
-      - name: 16 KB page size check (needed by Google Play)
-        continue-on-error: true
+      - name: 16 KB page size check (required by Google Play)
         run: |
-          OBJDUMP=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump 2>/dev/null || command -v llvm-objdump)
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          bad=0
           for so in build/bundle/base/lib/*/*.so; do
-            echo "$so: $("$OBJDUMP" -p "$so" | grep LOAD | awk '{print $NF}' | sort -u | tr '\n' ' ')"
+            align=$("$READELF" -lW "$so" | awk '/LOAD/{print $NF}' | sort -u | tr '\n' ' ')
+            echo "$so: $align"
+            case "$align" in *0x1000*|*0x2000*) bad=1 ;; esac
           done
-          zipalign -c -P 16 -v 4 build/RoadRage-*-debug.apk | tail -3
+          zipalign -c -P 16 -v 4 build/RoadRage-*-debug.apk | tail -1
+          [ "$bad" = 0 ] || { echo "A native library is not 16 KB aligned"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

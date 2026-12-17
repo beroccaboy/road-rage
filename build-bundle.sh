@@ -28,7 +28,7 @@ echo "== Code and native libraries"
 cp "$OUT"/dex/classes*.dex "$OUT/bundle/base/dex/"
 for abi in $BUNDLE_ABIS; do
   mkdir -p "$OUT/bundle/base/lib/$abi"
-  cp "$OUT"/libs/tensorflow-lite-2.16.1/jni/$abi/*.so "$OUT/bundle/base/lib/$abi/"
+  cp "$OUT"/libs/litert-1.4.0/jni/$abi/*.so "$OUT/bundle/base/lib/$abi/"
 done
 rm -f "$OUT/bundle/base.zip"
 (cd "$OUT/bundle/base" && zip -q -X -r ../base.zip .)

@@ -24,7 +24,7 @@ javac -nowarn -d "$OUT/test" $(find src/app/roadrage/core test -name '*.java') s
 java -cp "$OUT/test" app.roadrage.core.CoreTests
 java -cp "$OUT/test" app.roadrage.android.FrameConverterTest
 
-echo "== Unpack TensorFlow Lite"
+echo "== Unpack LiteRT (TensorFlow Lite)"
 for aar in libs/*.aar; do
   name=$(basename "$aar" .aar)
   mkdir -p "$OUT/libs/$name" && unzip -q -o "$aar" -d "$OUT/libs/$name"
@@ -52,10 +52,12 @@ cp "$OUT/apk/base.apk" "$OUT/apk/unsigned.apk"
 mkdir -p "$OUT/native/lib"
 for abi in $ABIS; do
   mkdir -p "$OUT/native/lib/$abi"
-  cp "$OUT"/libs/tensorflow-lite-2.16.1/jni/$abi/*.so "$OUT/native/lib/$abi/"
+  cp "$OUT"/libs/litert-1.4.0/jni/$abi/*.so "$OUT/native/lib/$abi/"
 done
 (cd "$OUT/native" && zip -q -X -r "../apk/unsigned.apk" lib)
-zipalign -f -p 4 "$OUT/apk/unsigned.apk" "$OUT/apk/aligned.apk"
+# -P 16 lines native libraries up on 16 KB pages; older zipalign (before build-tools 35) lacks it.
+if zipalign 2>&1 | grep -q -- '-P'; then PAGE=(-P 16); else PAGE=(); fi
+zipalign -f "${PAGE[@]}" -p 4 "$OUT/apk/unsigned.apk" "$OUT/apk/aligned.apk"
 # A throwaway debug key, made on first build and never shared. A release build needs a new, private key.
 if [ ! -f keystore/debug.jks ]; then
   mkdir -p keystore

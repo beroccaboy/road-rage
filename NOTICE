@@ -2,5 +2,5 @@ Road Rage
 Copyright 2026 The Road Rage authors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
-It bundles TensorFlow Lite 2.16.1 (Apache 2.0, see LICENSE-tensorflow-lite.txt)
+It bundles LiteRT 1.4.0 (TensorFlow Lite) (Apache 2.0, see LICENSE-tensorflow-lite.txt)
 and the EfficientDet-Lite1 detection model from the TensorFlow model garden (Apache 2.0).

@@ -13,7 +13,7 @@ Every catch brings a new colour, rare colours score more, and each round lasts 3
 ## How it works
 - `src/app/roadrage/core`: plain Java game rules, colour reading, tracking, scoring (tested on a desktop JVM).
 - `src/app/roadrage/android`: camera (android.hardware.Camera), TensorFlow Lite detector, drawing, screens.
-- Detector: EfficientDet-Lite1 (COCO, Apache 2.0) via TensorFlow Lite 2.16.1 (Apache 2.0). Vehicle classes: car, motorcycle, bus, truck.
+- Detector: EfficientDet-Lite1 (COCO, Apache 2.0) via LiteRT 1.4.0, the new name for TensorFlow Lite (Apache 2.0). Vehicle classes: car, motorcycle, bus, truck.
 - Colour: the middle band of each car's box votes per pixel (HSV rules); saturated paint counts more than glass and shadow.
 
 ## Look and sound (0.4.0)
@@ -33,7 +33,7 @@ All art and sound are made in this project, so nothing needs a licence:
 - (0.4.2) If car spotting fails, only the session it failed in stops; a failure left over from before a pause is ignored, and the game offers Try again, the demo or Back.
 - (0.4.3) Ten simple colours a child can name: silver and grey are one colour, Grey, and off-whites count as White. Silver cars already in a garage count as Grey.
 - (0.4.4) White is judged against the light of the whole scene, so dull or dusty white cars under grey skies count as White. In bright light the old white level stays, so grey cars don't pass as white (`ColourClassifier.sceneLight`, `whiteCut`).
-- (0.5.0) Ready for Google Play: targets Android 16 (API 36), with the back button and back gesture handled the Android 16 way (`BackGesture`), and a Play bundle build (`build-bundle.sh`).
+- (0.5.0) Ready for Google Play: targets Android 16 (API 36), with the back button and back gesture handled the Android 16 way (`BackGesture`), and a Play bundle build (`build-bundle.sh`). Car spotting moves from TensorFlow Lite 2.16.1 to LiteRT 1.4.0, whose native code suits phones with 16 KB memory pages, as Play requires.
 
 ## Build
 Run `./fetch-deps.sh` once (it downloads TensorFlow Lite and the detector model), then `./build.sh`, which builds without Gradle using aapt2, zipalign, apksigner (Debian/Ubuntu `android-sdk-build-tools`,
@@ -52,6 +52,6 @@ The debug key is made on first build and stays out of git (`keystore/` is ignore
 Apache License 2.0 (see `LICENSE` and `NOTICE`). The code is open so anyone can check what the app does with the camera: it has no internet permission and keeps no pictures.
 
 ## Third-party parts (all free, permissive)
-- TensorFlow Lite 2.16.1, Apache 2.0 (`libs/`, bundled in the APK)
+- LiteRT 1.4.0 (TensorFlow Lite), Apache 2.0 (`libs/`, bundled in the APK; from Google Maven)
 - EfficientDet-Lite1 detection model from the TensorFlow model garden, Apache 2.0 (`assets/`, bundled)
 - R8/D8, BSD 3-clause (build tool only, not bundled)
