@@ -1,0 +1,52 @@
+# Road Rage 0.4.4 (one player)
+
+A passenger (or a walker standing still well back from the road) points the phone at traffic.
+The game calls a colour; tap the middle of a car that colour to catch it into your collection.
+Every catch brings a new colour, rare colours score more, and each round lasts 30 seconds.
+"Try it with pretend traffic" plays the same game on a drawn road, with no camera.
+
+## Privacy
+- Only permission: CAMERA. No INTERNET permission, so nothing can leave the phone.
+- Frames are processed in memory and dropped. No images, video or number plates are read or stored.
+- Cars are told apart only by where they are on screen from frame to frame.
+
+## How it works
+- `src/app/roadrage/core`: plain Java game rules, colour reading, tracking, scoring (tested on a desktop JVM).
+- `src/app/roadrage/android`: camera (android.hardware.Camera), TensorFlow Lite detector, drawing, screens.
+- Detector: EfficientDet-Lite1 (COCO, Apache 2.0) via TensorFlow Lite 2.16.1 (Apache 2.0). Vehicle classes: car, motorcycle, bus, truck.
+- Colour: the middle band of each car's box votes per pixel (HSV rules); saturated paint counts more than glass and shadow.
+
+## Look and sound (0.4.0)
+All art and sound are made in this project, so nothing needs a licence:
+- `Skin.java` holds the colours, type and drawing helpers; `Scene.java` draws the cartoon street.
+- The menu, game, end-of-trip and garage screens are drawn in code (`MenuView`, `GameView`, `GarageView`).
+- Sounds are synthesised by `tools/sounds/make_sounds.py` into `res/raw/`.
+- The app icon and splash logo come from `tools/preview/.../IconRender.java` plus `tools/icons/make_icons.py`.
+- `tools/preview/render.sh <dir>` renders the real screens to PNG on a desktop JVM, for checking layouts without a phone.
+
+## Fixes and access (0.4.1)
+- Ending a trip stops the camera and detector; the results sit on the cartoon street, never the camera.
+- The close button needs a press and release, then asks "End this trip?" with Keep playing first.
+- Screen readers (TalkBack) can find and press every drawn button and read the scores, garage and badges (`A11y.java`).
+- When the phone's "Remove animations" setting is on, the game drops pulses, confetti, wobbles and traffic motion.
+- Sounds only play once they have finished loading.
+- (0.4.2) If car spotting fails, only the session it failed in stops; a failure left over from before a pause is ignored, and the game offers Try again, the demo or Back.
+- (0.4.3) Ten simple colours a child can name: silver and grey are one colour, Grey, and off-whites count as White. Silver cars already in a garage count as Grey.
+- (0.4.4) White is judged against the light of the whole scene, so dull or dusty white cars under grey skies count as White. In bright light the old white level stays, so grey cars don't pass as white (`ColourClassifier.sceneLight`, `whiteCut`).
+
+## Build
+Run `./fetch-deps.sh` once (it downloads TensorFlow Lite and the detector model), then `./build.sh`, which builds without Gradle using aapt2, zipalign, apksigner (Debian/Ubuntu `android-sdk-build-tools`,
+`android-sdk-platform-23`), JDK 11+, and D8 from Google's `r8.jar`. It runs the tests first.
+Set `ANDROID_JAR` and `R8_JAR` if yours are elsewhere. Signed with the debug key in `keystore/` (password `android`),
+so later builds install over this one.
+
+## Signing
+The debug key is made on first build and stays out of git (`keystore/` is ignored). A store release must be signed with a separate release key kept off this repository.
+
+## Licence
+Apache License 2.0 (see `LICENSE` and `NOTICE`). The code is open so anyone can check what the app does with the camera: it has no internet permission and keeps no pictures.
+
+## Third-party parts (all free, permissive)
+- TensorFlow Lite 2.16.1, Apache 2.0 (`libs/`, bundled in the APK)
+- EfficientDet-Lite1 detection model from the TensorFlow model garden, Apache 2.0 (`assets/`, bundled)
+- R8/D8, BSD 3-clause (build tool only, not bundled)
