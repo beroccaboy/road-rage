@@ -1,4 +1,4 @@
-# Road Rage: store-style description (draft, not published anywhere)
+# Road Rage: Google Play store listing (draft)
 
 **Short description:** Spot cars by colour and catch them for your collection.
 

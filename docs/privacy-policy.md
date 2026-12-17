@@ -1,4 +1,6 @@
-# Road Rage privacy policy (draft, not published anywhere)
+# Road Rage privacy policy
+
+Road Rage is published by Wu Works Pty Ltd (ABN 64 681 716 325), Canberra, Australia.
 
 Road Rage is a game. It uses the phone's back camera to spot cars and read their colours, on the phone itself.
 
@@ -9,4 +11,6 @@ Road Rage is a game. It uses the phone's back camera to spot cars and read their
 - **Screenshots:** the camera screen is protected, so the street picture doesn't show up in screenshots, screen recordings or the recent-apps list.
 - **Children:** the game collects no personal information from anyone, including children.
 
-Questions: contact details to be added before any store listing.
+Last updated: 18 December 2026.
+
+Questions: CONTACT_EMAIL (to be added before the store listing goes live).
