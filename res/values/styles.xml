@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="RoadRage" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/splash</item>
+        <item name="android:colorPrimary">#FF0B1626</item>
+        <item name="android:colorPrimaryDark">#FF0B1626</item>
+        <item name="android:colorAccent">#FFFFD23F</item>
+        <item name="android:navigationBarColor">#FF0B1626</item>
+    </style>
+</resources>
