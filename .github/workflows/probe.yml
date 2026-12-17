@@ -1,0 +1,26 @@
+name: Probe LiteRT
+on:
+  push:
+    branches: [probe-litert]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          G=https://dl.google.com/android/maven2/com/google/ai/edge/litert
+          curl -fsSL $G/litert/maven-metadata.xml | grep -o '<version>[^<]*' | tr '\n' ' '; echo
+          curl -fsSL $G/litert-api/maven-metadata.xml | grep -o '<version>[^<]*' | tr '\n' ' '; echo
+          OBJ=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf)
+          for v in 1.0.1 1.2.0 1.4.0; do
+            for a in litert litert-api; do
+              if curl -fsSLo $a-$v.aar $G/$a/$v/$a-$v.aar; then
+                echo "== $a $v $(sha256sum $a-$v.aar | cut -c1-64) $(stat -c%s $a-$v.aar) bytes"
+                curl -fsSL $G/$a/$v/$a-$v.pom | grep -A3 '<dependency>' | grep -o '<artifactId>[^<]*\|<version>[^<]*' | tr '\n' ' '; echo
+                mkdir -p x-$a-$v && (cd x-$a-$v && unzip -q ../$a-$v.aar)
+                for so in x-$a-$v/jni/*/*.so; do [ -f "$so" ] && echo "$so $($OBJ -lW $so | awk '/LOAD/{print $NF}' | sort -u | tr '\n' ' ')"; done
+                unzip -l x-$a-$v/classes.jar | grep -o 'org/tensorflow/lite/[A-Za-z]*\.class' | head -5
+              else echo "== $a $v missing"; fi
+            done
+          done
