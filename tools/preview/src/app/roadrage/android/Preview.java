@@ -62,13 +62,16 @@ public final class Preview implements GameView.State, GameView.Listener {
     public static void main(String[] a) throws Exception {
         File out = new File(a.length > 0 ? a[0] : "preview-out");
         out.mkdirs();
-        int w = 2400, h = 1080; // a common 20:9 phone in landscape
+        // A common 20:9 phone in landscape; -Dpreview.size=1920x1080 renders store screenshots instead.
+        String[] size = System.getProperty("preview.size", "2400x1080").split("x");
+        int w = Integer.parseInt(size[0]), h = Integer.parseInt(size[1]);
         Context.DENSITY = 2.75f;
         Preview p = new Preview();
         p.demo = new DemoTraffic();
         GameView v = new GameView(new Context());
         v.setState(p, p);
-        Ui.PREVIEW_INSETS = new int[]{110, 0, 0, 0}; // a punch-hole camera on the left
+        // A punch-hole camera on the left; -Dpreview.inset=0 leaves it out.
+        Ui.PREVIEW_INSETS = new int[]{Integer.getInteger("preview.inset", 110), 0, 0, 0};
         v.onApplyWindowInsets(new android.view.WindowInsets());
         v.setSizeForPreview(w, h);
         SystemClock.NOW = 100_000;

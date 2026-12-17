@@ -13,7 +13,8 @@ import java.io.File;
  * tools/icons/make_icons.py scales them into res/. Not part of the app.
  */
 public final class IconRender {
-    static final int S = 432;
+    // 432 for the launcher icon; StoreArt draws at 768 so the visible 72 of 108 dp is exactly 512 pixels.
+    static int S = Integer.getInteger("icon.size", 432);
 
     public static void main(String[] a) throws Exception {
         File out = new File(a.length > 0 ? a[0] : "build/icons");

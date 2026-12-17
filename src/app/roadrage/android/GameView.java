@@ -598,9 +598,14 @@ final class GameView extends View {
 
         float left = insetL + 14 * dp, right = w - insetR - 14 * dp, top = insetT + 12 * dp;
         float midX = (left + right) / 2f;
-        drawScore(c, game, left, top, now);
-        drawTargetCard(c, game, target, midX, top, now);
-        drawGarage(c, right, top);
+        float scoreRight = drawScore(c, game, left, top, now);
+        float garageLeft = drawGarage(c, right, top);
+        // The target card sits in the room between the score and the garage, narrower on
+        // wide-but-short screens such as 16:9 phones so the three never overlap.
+        float gap = 12 * dp;
+        float cardW = Math.min(330 * dp, garageLeft - scoreRight - 2 * gap);
+        float cardMid = cardW < 330 * dp ? (scoreRight + garageLeft) / 2f : midX;
+        drawTargetCard(c, game, target, cardMid, cardW, top, now);
         drawBingo(c, game.bingo());
         // The badge ribbon and messages share the strip along the bottom, away from the cars.
         if (!drawBadge(c, midX, now)) drawMessage(c, midX, now);
@@ -612,7 +617,8 @@ final class GameView extends View {
         return true;
     }
 
-    private void drawScore(Canvas c, Game game, float left, float top, long now) {
+    /** Draws the score pill and returns its right edge. */
+    private float drawScore(Canvas c, Game game, float left, float top, long now) {
         String s = String.valueOf((int) shownScore);
         float numW = skin.measure(s, 26, Skin.HEAVY);
         float h = 52 * dp, w = Math.max(118 * dp, 58 * dp + numW + 18 * dp);
@@ -640,6 +646,7 @@ final class GameView extends View {
             flame(c, left + 18 * dp, y0 + ph / 2f + wob, 10 * dp, now);
             skin.label(c, t, left + 32 * dp, y0 + 20 * dp + wob, 13, Skin.TEXT, Skin.HEAVY, Paint.Align.LEFT);
         }
+        return left + w;
     }
 
     private void flame(Canvas c, float cx, float cy, float r, long now) {
@@ -661,11 +668,11 @@ final class GameView extends View {
         c.drawPath(path, fill);
     }
 
-    private void drawTargetCard(Canvas c, Game game, CarColour target, float midX, float top, long now) {
+    private void drawTargetCard(Canvas c, Game game, CarColour target, float midX, float cardW, float top, long now) {
         long msLeft = game.msLeft(SystemClock.elapsedRealtime());
         float frac = msLeft / (float) Game.ROUND_MS;
         boolean hurry = msLeft > 0 && msLeft <= 5_000;
-        float cardW = 330 * dp, cardH = 80 * dp;
+        float cardH = 80 * dp;
         float shake = hurry && !calm ? (float) Math.sin(now / 35.0) * 2.2f * dp * (1f - msLeft / 5000f + 0.3f) : 0f;
         float l = midX - cardW / 2f + shake, r = l + cardW;
         float intro = calm ? 1f : Skin.pop(Math.min(1f, (now - targetSince) / 420f));
@@ -725,7 +732,8 @@ final class GameView extends View {
         }
     }
 
-    private void drawGarage(Canvas c, float right, float top) {
+    /** Draws the close button and the garage pill, and returns the pill's left edge. */
+    private float drawGarage(Canvas c, float right, float top) {
         float closeR = 24 * dp; // 48 dp across
         float cx = right - closeR, cy = top + 26 * dp;
         float press = pressedButton == 5 ? 0.9f : 1f;
@@ -745,6 +753,7 @@ final class GameView extends View {
         skin.label(c, "CARS CAUGHT", l + 64 * dp, top + 44 * dp, 9.5f, Skin.MUTED, Skin.BOLD, Paint.Align.LEFT);
         hud[HUD_GARAGE].set(l, top, r, top + h);
         saysGarage = n + " cars caught in all";
+        return l;
     }
 
     /** A small 3 by 3 bingo card in the bottom left corner. */
