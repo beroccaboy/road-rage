@@ -76,6 +76,8 @@ public final class GameActivity extends Activity implements GameView.State, Game
      * from before a pause can come back after it.
      */
     private volatile int session;
+    /** Back handling for Android 16 and later; null on older versions, where onBackPressed is used. */
+    private BackGesture backGesture;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -103,6 +105,9 @@ public final class GameActivity extends Activity implements GameView.State, Game
         gameView.setState(this, this);
         root.addView(gameView, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
+        backGesture = BackGesture.register(this, new Runnable() {
+            @Override public void run() { handleBack(); }
+        });
 
         detectThread = new HandlerThread("detect");
         detectThread.start();
@@ -152,6 +157,7 @@ public final class GameActivity extends Activity implements GameView.State, Game
 
     @Override protected void onDestroy() {
         super.onDestroy();
+        if (backGesture != null) { backGesture.unregister(); backGesture = null; }
         dismissCameraDialog();
         sfx.release();
         // The detector is made, used and closed only on the detect thread. This runs after any
@@ -501,7 +507,10 @@ public final class GameActivity extends Activity implements GameView.State, Game
         holdPause = false; // the next cars seen start the clock again
     }
 
-    @Override public void onBackPressed() {
+    @Override public void onBackPressed() { handleBack(); }
+
+    /** Back button or gesture: on Android 16+ this comes through BackGesture, before that through onBackPressed. */
+    private void handleBack() {
         if (finishing) finish();
         else if (gameView.isConfirming()) { gameView.hideConfirm(); onConfirmChoice(false); }
         else onClosePressed();

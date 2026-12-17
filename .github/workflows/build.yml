@@ -1,0 +1,58 @@
+# Builds and tests Road Rage on GitHub's free build machines for every change,
+# and makes the Google Play bundle (unsigned; the upload key is never kept here).
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      BUNDLETOOL_VERSION: "1.18.3"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Android tools from the build machine's SDK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          PLATFORM=$(ls -d "$ANDROID_HOME"/platforms/android-[0-9]* | sort -V | tail -1)
+          echo "Build tools: $BT"; echo "Platform: $PLATFORM"
+          echo "$BT" >> "$GITHUB_PATH"
+          echo "ANDROID_JAR=$PLATFORM/android.jar" >> "$GITHUB_ENV"
+          mkdir -p "$HOME/dl/libs"
+          curl -fsSLo "$HOME/dl/libs/bundletool-all.jar" \
+            "https://github.com/google/bundletool/releases/download/$BUNDLETOOL_VERSION/bundletool-all-$BUNDLETOOL_VERSION.jar"
+          sha256sum "$HOME/dl/libs/bundletool-all.jar"
+
+      - name: Third-party parts (checked against deps.sha256)
+        run: ./fetch-deps.sh
+
+      - name: Tests and APK
+        run: ABIS="arm64-v8a x86_64" ./build.sh
+
+      - name: Play bundle
+        run: ./build-bundle.sh
+
+      - name: 16 KB page size check (needed by Google Play)
+        continue-on-error: true
+        run: |
+          OBJDUMP=$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump 2>/dev/null || command -v llvm-objdump)
+          for so in build/bundle/base/lib/*/*.so; do
+            echo "$so: $("$OBJDUMP" -p "$so" | grep LOAD | awk '{print $NF}' | sort -u | tr '\n' ' ')"
+          done
+          zipalign -c -P 16 -v 4 build/RoadRage-*-debug.apk | tail -3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: road-rage-${{ github.sha }}
+          path: |
+            build/RoadRage-*-debug.apk
+            build/RoadRage-*.aab
+          retention-days: 14

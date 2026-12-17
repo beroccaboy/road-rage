@@ -1,4 +1,4 @@
-# Road Rage 0.4.4 (one player)
+# Road Rage 0.5.0 (one player)
 
 A passenger (or a walker standing still well back from the road) points the phone at traffic.
 The game calls a colour; tap the middle of a car that colour to catch it into your collection.
@@ -33,15 +33,20 @@ All art and sound are made in this project, so nothing needs a licence:
 - (0.4.2) If car spotting fails, only the session it failed in stops; a failure left over from before a pause is ignored, and the game offers Try again, the demo or Back.
 - (0.4.3) Ten simple colours a child can name: silver and grey are one colour, Grey, and off-whites count as White. Silver cars already in a garage count as Grey.
 - (0.4.4) White is judged against the light of the whole scene, so dull or dusty white cars under grey skies count as White. In bright light the old white level stays, so grey cars don't pass as white (`ColourClassifier.sceneLight`, `whiteCut`).
+- (0.5.0) Ready for Google Play: targets Android 16 (API 36), with the back button and back gesture handled the Android 16 way (`BackGesture`), and a Play bundle build (`build-bundle.sh`).
 
 ## Build
 Run `./fetch-deps.sh` once (it downloads TensorFlow Lite and the detector model), then `./build.sh`, which builds without Gradle using aapt2, zipalign, apksigner (Debian/Ubuntu `android-sdk-build-tools`,
 `android-sdk-platform-23`), JDK 11+, and D8 from Google's `r8.jar`. It runs the tests first.
 Set `ANDROID_JAR` and `R8_JAR` if yours are elsewhere. Signed with the debug key in `keystore/` (password `android`),
-so later builds install over this one.
+so later builds install over this one. The version is set only in `AndroidManifest.xml`.
+
+For Google Play, run `./build-bundle.sh` after `./build.sh`. It makes `build/RoadRage-<version>.aab` with Google's
+[bundletool](https://github.com/google/bundletool) (Apache 2.0; set `BUNDLETOOL_JAR`). Every push to `main` is also built and
+tested on GitHub (`.github/workflows/build.yml`), which keeps the APK and the unsigned bundle for 14 days.
 
 ## Signing
-The debug key is made on first build and stays out of git (`keystore/` is ignored). A store release must be signed with a separate release key kept off this repository.
+The debug key is made on first build and stays out of git (`keystore/` is ignored). The Play bundle comes out unsigned and is signed with a separate private upload key that is never kept in this repository.
 
 ## Licence
 Apache License 2.0 (see `LICENSE` and `NOTICE`). The code is open so anyone can check what the app does with the camera: it has no internet permission and keeps no pictures.

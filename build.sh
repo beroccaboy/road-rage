@@ -13,6 +13,9 @@ R8_JAR="${R8_JAR:-$HOME/dl/libs/r8.jar}"
 # Add x86_64 for a PC emulator, armeabi-v7a for old 32-bit phones (each makes the APK bigger).
 ABIS="${ABIS:-arm64-v8a}"
 OUT=build
+# The version lives in one place, AndroidManifest.xml.
+VERSION=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
+APK="$OUT/RoadRage-$VERSION-debug.apk"
 rm -rf "$OUT" && mkdir -p "$OUT"/{res,gen,classes,dex,libs,apk}
 
 echo "== Core tests"
@@ -31,7 +34,6 @@ CP=$(ls "$OUT"/libs/*/classes.jar | tr '\n' ':')
 echo "== Resources"
 aapt2 compile --dir res -o "$OUT/res/res.zip"
 aapt2 link -I "$ANDROID_JAR" --manifest AndroidManifest.xml --java "$OUT/gen" \
-  --min-sdk-version 24 --target-sdk-version 35 --version-code 9 --version-name 0.4.4 \
   -A assets -o "$OUT/apk/base.apk" "$OUT/res/res.zip"
 
 echo "== Compile"
@@ -39,7 +41,9 @@ javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath
   -d "$OUT/classes" $(find src "$OUT/gen" -name '*.java')
 
 echo "== Dex"
-java -cp "$R8_JAR" com.android.tools.r8.D8 --release --min-api 24 --lib "$ANDROID_JAR" --output "$OUT/dex" \
+# D8 from r8.jar, or the d8 tool from the Android SDK build-tools when r8.jar isn't there.
+if [ -f "$R8_JAR" ]; then D8=(java -cp "$R8_JAR" com.android.tools.r8.D8); else D8=(d8); fi
+"${D8[@]}" --release --min-api 24 --lib "$ANDROID_JAR" --output "$OUT/dex" \
   $(find "$OUT/classes" -name '*.class') "$OUT"/libs/*/classes.jar
 
 echo "== Package"
@@ -59,6 +63,6 @@ if [ ! -f keystore/debug.jks ]; then
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Road Rage debug" >/dev/null
 fi
 apksigner sign --ks keystore/debug.jks --ks-pass pass:android --key-pass pass:android \
-  --out "$OUT/RoadRage-0.4.4-debug.apk" "$OUT/apk/aligned.apk"
-apksigner verify "$OUT/RoadRage-0.4.4-debug.apk"
-echo "Built $OUT/RoadRage-0.4.4-debug.apk"
+  --out "$APK" "$OUT/apk/aligned.apk"
+apksigner verify "$APK"
+echo "Built $APK"
