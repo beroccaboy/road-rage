@@ -118,6 +118,17 @@ final class SurveyStore {
         return b.toString();
     }
 
+    /** How often the app was right and wrong, by the tester's word: {right, wrong}. Not sure and Other count in neither. */
+    synchronized int[] tally() {
+        int right = 0, wrong = 0;
+        for (String line : lines.values()) {
+            Boolean v = SurveyRecord.verdictOf(line);
+            if (v == null) continue;
+            if (v) right++; else wrong++;
+        }
+        return new int[]{right, wrong};
+    }
+
     /** Writes the lines to a temporary file, checks it, then swaps it in for the records file. */
     private void write(Map<String, String> next) throws IOException {
         File tmp = new File(dir, "records.tmp");
@@ -180,6 +191,8 @@ final class SurveyStore {
             zip.putNextEntry(new ZipEntry("survey/README.txt"));
             w.write("RR Colour Survey records, format " + SurveyRecord.FORMAT + ". One JSON line per labelled car.\n"
                     + "label: what the tester said (SILVER kept apart; labelGame is the game colour it counts as). null = not sure.\n"
+                    + "OTHER: a colour that fits none (labelGame null); other is the tester's short name for it.\n"
+                    + "via: right = the tester confirmed the app's read with one tap; pick = chose a colour (missing before 0.5.8).\n"
                     + "app/also/share/score: the app's read. detScore: the detector's own confidence.\n"
                     + "colours: body pixels the classifier sampled, as rrggbb:count, no positions. trail: the read in earlier frames.\n"
                     + "from 0.5.4: upgraded from the first survey; its Grey may include Silver.\n"

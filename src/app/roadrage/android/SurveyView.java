@@ -18,14 +18,17 @@ import app.roadrage.core.Detection;
 import app.roadrage.core.SurveyLabel;
 
 /**
- * The survey's screen: the game's colour read over each car, live or on a frozen frame,
- * and a row of colours to say what a car really is.
+ * The survey's screen: the game's colour read over each car, live or on a frozen frame.
+ * Tap a car on the live picture to check it: the picture freezes on that car, the app says
+ * what colour it thinks, and the tester taps Right or the real colour. Then it's back to the
+ * camera. Tapping away from a car freezes the picture to label several cars in it.
  */
 final class SurveyView extends View {
     interface Listener {
         void onFreeze();
         void onUnfreeze();
-        void onLabel(SurveyActivity.Frame f, Detection d, SurveyLabel label);
+        void onLabel(SurveyActivity.Frame f, Detection d, SurveyLabel label, String otherName, String via);
+        void onOther(SurveyActivity.Frame f, Detection d);
         void onSend();
         void onClearAsked();
     }
@@ -42,8 +45,12 @@ final class SurveyView extends View {
     private Bitmap frozenBitmap;
     private Detection selected;
     private final Map<Detection, SurveyLabel> labelled = new HashMap<>();
-    private int saved;
-    private final RectF sendBtn = new RectF(), clearBtn = new RectF(), backBtn = new RectF();
+    private int saved, right, wrong;
+    /** True when the picture was frozen by tapping a car: back to the camera once it's labelled. */
+    private boolean shot;
+    private String flash;
+    private long flashUntil;
+    private final RectF sendBtn = new RectF(), clearBtn = new RectF(), backBtn = new RectF(), rightBtn = new RectF();
     private final RectF[] swatches = new RectF[COLOURS.length + 1];
 
     SurveyView(Context c, Listener listener) {
@@ -70,7 +77,11 @@ final class SurveyView extends View {
         offY = (vh - dispH) / 2f;
     }
 
-    void setSaved(int n) { saved = n; invalidate(); }
+    void setSaved(int n, int[] tally) {
+        saved = n;
+        if (tally != null) { right = tally[0]; wrong = tally[1]; }
+        invalidate();
+    }
 
     void setLive(SurveyActivity.Frame f) { live = f; invalidate(); }
 
@@ -87,6 +98,7 @@ final class SurveyView extends View {
 
     void unfreeze() {
         frozen = null;
+        shot = false;
         selected = null;
         labelled.clear();
         if (frozenBitmap != null) { frozenBitmap.recycle(); frozenBitmap = null; }
@@ -97,7 +109,30 @@ final class SurveyView extends View {
         if (f != frozen) return; // saved after the tester moved on: nothing to mark on screen
         labelled.put(d, label);
         selected = null;
+        if (shot) {
+            String app = d.colour.label;
+            flash = label == null ? "Not sure: skipped"
+                    : label.game == d.colour ? "\u2713 Right: " + label.label
+                    : label == SurveyLabel.OTHER ? "Saved as Other (app said " + app + ")"
+                    : "\u2717 App said " + app + ", really " + label.label;
+            flashUntil = System.currentTimeMillis() + 1500;
+            listener.onUnfreeze();
+            postInvalidateDelayed(1600);
+        }
         invalidate();
+    }
+
+    /** The car under a point on screen: the smallest, which is usually the nearer one in front. */
+    private Detection carAt(SurveyActivity.Frame f, float x, float y) {
+        if (f == null) return null;
+        Detection hit = null;
+        float best = Float.MAX_VALUE;
+        for (Detection d : f.found) {
+            RectF r = toScreen(d);
+            r.inset(-8 * dp, -8 * dp);
+            if (r.contains(x, y) && d.box.area() < best) { hit = d; best = d.box.area(); }
+        }
+        return hit;
     }
 
     @Override protected void onDraw(Canvas c) {
@@ -113,7 +148,8 @@ final class SurveyView extends View {
         // Top bar.
         fill.setColor(0xCC0B1220);
         c.drawRect(0, 0, w, 52 * dp, fill);
-        String title = "Colour survey  \u00B7  " + saved + (saved == 1 ? " car saved" : " cars saved");
+        String title = "Colour survey  \u00B7  " + saved + (saved == 1 ? " car" : " cars");
+        if (right + wrong > 0) title += "  \u00B7  app right " + right + ", wrong " + wrong + " (" + Math.round(100f * right / (right + wrong)) + "%)";
         if (f != null && f.light != null) {
             title += String.format(java.util.Locale.ROOT, "  \u00B7  light %.2f, contrast %.2f%s",
                     f.light.level, f.light.contrast, f.light.sunny ? " (sun)" : "");
@@ -121,7 +157,7 @@ final class SurveyView extends View {
         label(c, title, 16 * dp, 33 * dp, 16, 0xFFFFFFFF, Paint.Align.LEFT, true);
         button(c, sendBtn, w - 140 * dp, 8 * dp, 124 * dp, 36 * dp, "Send data", 0xFFFFD320, 0xFF0B1220);
         button(c, clearBtn, w - 280 * dp, 8 * dp, 124 * dp, 36 * dp, "Delete all", 0xFF2A3B55, 0xFFFFFFFF);
-        if (frozen != null) {
+        if (frozen != null && !shot) {
             button(c, backBtn, 16 * dp, 62 * dp, 170 * dp, 40 * dp, "Back to camera", 0xFF2EC4F0, 0xFF0B1220);
         } else {
             backBtn.setEmpty();
@@ -131,9 +167,12 @@ final class SurveyView extends View {
             drawPalette(c, w, h);
         } else {
             for (RectF r : swatches) r.setEmpty();
-            String hint = frozen == null ? "Tap anywhere to freeze the picture"
+            rightBtn.setEmpty();
+            boolean flashing = frozen == null && flash != null && System.currentTimeMillis() < flashUntil;
+            String hint = flashing ? flash
+                    : frozen == null ? "Tap a car to check its colour"
                     : frozen.found.isEmpty() ? "No cars found in this picture. Tap Back to camera."
-                    : "Tap a car, then pick its real colour. Tap it again to change it.";
+                    : "Tap a car, then say if the app is right. Tap it again to change it.";
             fill.setColor(0xCC0B1220);
             text.setTextSize(18 * dp);
             float tw = text.measureText(hint) + 40 * dp;
@@ -165,10 +204,16 @@ final class SurveyView extends View {
     private void drawPalette(Canvas c, float w, float h) {
         int n = swatches.length;
         float gap = 6 * dp, side = 12 * dp;
-        float bw = (w - 2 * side - gap * (n - 1)) / n, bh = 64 * dp, y = h - bh - 12 * dp;
-        fill.setColor(0xDD0B1220);
-        c.drawRect(0, y - 40 * dp, w, h, fill);
-        label(c, "What colour is it really?", side, y - 14 * dp, 16, 0xFFFFFFFF, Paint.Align.LEFT, true);
+        float bw = (w - 2 * side - gap * (n - 1)) / n, bh = 56 * dp, y = h - bh - 12 * dp;
+        float rowTop = y - 30 * dp, rightH = 56 * dp, rightTop = rowTop - rightH - 12 * dp;
+        fill.setColor(0xE60B1220);
+        c.drawRect(0, rightTop - 44 * dp, w, h, fill);
+        StringBuilder think = new StringBuilder("I think it's ").append(selected.colour.label);
+        for (CarColour a : selected.also) think.append(" (or ").append(a.label).append(')');
+        label(c, think.append(". Am I right?").toString(), side, rightTop - 14 * dp, 18, 0xFFFFFFFF, Paint.Align.LEFT, true);
+        float rw = Math.min(w - 2 * side, 360 * dp);
+        button(c, rightBtn, side, rightTop, rw, rightH, "\u2713 Right", 0xFF2E9E4A, 0xFFFFFFFF);
+        label(c, "Wrong? Tap its real colour:", side, y - 10 * dp, 15, 0xFFCCD6E4, Paint.Align.LEFT, false);
         for (int i = 0; i < n; i++) {
             float x = side + i * (bw + gap);
             swatches[i].set(x, y, x + bw, y + bh);
@@ -179,7 +224,8 @@ final class SurveyView extends View {
                 line.setStrokeWidth(2 * dp);
                 line.setColor(0xFFFFFFFF);
                 c.drawRoundRect(swatches[i], 10 * dp, 10 * dp, line);
-                label(c, col.label, swatches[i].centerX(), swatches[i].centerY() + 6 * dp, 13, col.isLight() ? 0xFF0B1220 : 0xFFFFFFFF, Paint.Align.CENTER, true);
+                String name = col == SurveyLabel.OTHER ? "Other\u2026" : col.label;
+                label(c, name, swatches[i].centerX(), swatches[i].centerY() + 6 * dp, 13, col.isLight() ? 0xFF0B1220 : 0xFFFFFFFF, Paint.Align.CENTER, true);
             } else {
                 fill.setColor(0xFF2A3B55);
                 c.drawRoundRect(swatches[i], 10 * dp, 10 * dp, fill);
@@ -212,24 +258,32 @@ final class SurveyView extends View {
         float x = e.getX(), y = e.getY();
         if (sendBtn.contains(x, y)) { listener.onSend(); return true; }
         if (clearBtn.contains(x, y)) { listener.onClearAsked(); return true; }
-        if (frozen == null) { if (y > 52 * dp) listener.onFreeze(); return true; }
+        if (frozen == null) {
+            if (y <= 52 * dp) return true;
+            Detection hit = carAt(live, x, y);
+            listener.onFreeze();
+            if (frozen != null && hit != null && frozen.found.contains(hit)) { selected = hit; shot = true; }
+            invalidate();
+            return true;
+        }
         if (backBtn.contains(x, y)) { listener.onUnfreeze(); return true; }
         if (selected != null) {
+            if (rightBtn.contains(x, y)) {
+                SurveyLabel as = SurveyLabel.of(selected.colour);
+                if (as != null) listener.onLabel(frozen, selected, as, "", "right");
+                return true;
+            }
             for (int i = 0; i < swatches.length; i++) {
                 if (swatches[i].contains(x, y)) {
-                    listener.onLabel(frozen, selected, i < COLOURS.length ? COLOURS[i] : null);
+                    SurveyLabel l = i < COLOURS.length ? COLOURS[i] : null;
+                    if (l == SurveyLabel.OTHER) listener.onOther(frozen, selected);
+                    else listener.onLabel(frozen, selected, l, "", "pick");
                     return true;
                 }
             }
         }
-        // Pick the smallest car under the finger: usually the nearer one in front.
-        Detection hit = null;
-        float best = Float.MAX_VALUE;
-        for (Detection d : frozen.found) {
-            RectF r = toScreen(d);
-            r.inset(-8 * dp, -8 * dp);
-            if (r.contains(x, y) && d.box.area() < best) { hit = d; best = d.box.area(); }
-        }
+        Detection hit = carAt(frozen, x, y);
+        if (hit == null && shot) { listener.onUnfreeze(); return true; } // tapped away: back to the camera
         selected = hit;
         invalidate();
         return true;

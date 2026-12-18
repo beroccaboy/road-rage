@@ -647,7 +647,11 @@ public final class CoreTests {
     /** The colour survey keeps numbers and tiny averaged pictures only. */
     static void surveyRecord() {
         // Silver is its own survey label but plays as Grey (RR-024).
-        check(SurveyLabel.SILVER.game == CarColour.GREY && SurveyLabel.values().length == CarColour.values().length + 1, "Silver plays as Grey");
+        check(SurveyLabel.SILVER.game == CarColour.GREY && SurveyLabel.values().length == CarColour.values().length + 2, "Silver plays as Grey");
+        check(SurveyLabel.OTHER.game == null, "Other has no game colour");
+        for (CarColour c : CarColour.values()) check(SurveyLabel.of(c) != null && SurveyLabel.of(c).game == c && SurveyLabel.of(c) != SurveyLabel.SILVER, "Right labels a car as the app read it: " + c);
+        check(SurveyLabel.cleanName("  Pearl  WHITE-blue!! 123 \"x\"").equals("pearl white-blue x"), "Other names keep letters, spaces and hyphens: " + SurveyLabel.cleanName("  Pearl  WHITE-blue!! 123 \"x\""));
+        check(SurveyLabel.cleanName("abcdefghijklmnopqrstuvwxyzabcdefghij").length() == 30 && SurveyLabel.cleanName(null).isEmpty(), "Other names are 30 letters at most");
         for (CarColour c : CarColour.values()) check(SurveyLabel.fromName(c.name()).game == c, "every game colour has its survey label: " + c);
         check(SurveyLabel.fromName("NOPE") == null && SurveyLabel.fromName(null) == null, "unknown label names give null");
 
@@ -696,6 +700,18 @@ public final class CoreTests {
         check(j.contains("\"label\":\"SILVER\"") && j.contains("\"labelGame\":\"GREY\"") && j.contains("\"app\":\"GREY\"")
                 && j.contains("\"also\":[\"WHITE\"]") && j.contains("\"detScore\":0.8000") && j.contains("\"lightKind\":\"sun\""),
                 "record has label, game label, read, raw detector score and light kind");
+        check(j.contains("\"via\":\"pick\"") && !j.contains("\"other\":"), "via written; no other name unless Other");
+        check(SurveyRecord.verdictOf(j) == Boolean.TRUE, "Silver against the app's Grey counts as right");
+        SurveyRecord o = new SurveyRecord();
+        o.session = "ab12cd34"; o.frame = "9f0e1d2d"; o.label = SurveyLabel.OTHER; o.otherName = "Pearl <white>-blue"; o.app = CarColour.WHITE;
+        String oj = o.toJson();
+        check(oj.contains("\"label\":\"OTHER\",\"labelGame\":null,\"other\":\"pearl white-blue\"") && SurveyRecord.keyOf(oj) != null,
+                "Other keeps a clean short name and no game colour: " + oj);
+        check(SurveyRecord.verdictOf(oj) == null, "Other counts as neither right nor wrong");
+        o.label = SurveyLabel.GREY; o.via = "right"; o.app = CarColour.WHITE;
+        check(SurveyRecord.verdictOf(o.toJson()) == Boolean.FALSE && o.toJson().contains("\"via\":\"right\""), "Grey against the app's White is wrong");
+        o.label = null;
+        check(SurveyRecord.verdictOf(o.toJson()) == null, "not sure counts as neither");
         check(j.contains("\"colours\":\"0000c8:1,c80000:3,f0f0f0:1\"") && j.contains("\"samples\":5"), "colours kept as counts");
         check(j.contains("{\"df\":-2,\"c\":null,\"also\":[],\"score\":0.0000}"), "trail written");
         check(j.contains("\"classifier\":\"" + ColourClassifier.VERSION + "\""), "classifier version written");

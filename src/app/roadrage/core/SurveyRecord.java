@@ -25,6 +25,10 @@ public final class SurveyRecord {
     public int det, seq = -1;
     public int frameWidth, frameHeight;
     public SurveyLabel label;          // null means "not sure"
+    /** The tester's short name for an Other colour (SurveyLabel.cleanName), else empty. */
+    public String otherName = "";
+    /** How the label was given: "right" (the tester confirmed the app's read) or "pick" (chose a colour). */
+    public String via = "pick";
     public CarColour app;
     public CarColour[] also = ColourClassifier.NONE;
     /** Colour share of the winner; score as the game ranks it; the detector's own confidence (-1 unknown). */
@@ -123,7 +127,9 @@ public final class SurveyRecord {
                 .append(",\"det\":").append(det).append(",\"seq\":").append(seq)
                 .append(",\"frameW\":").append(frameWidth).append(",\"frameH\":").append(frameHeight)
                 .append(",\"label\":").append(label == null ? "null" : "\"" + label.name() + "\"")
-                .append(",\"labelGame\":").append(label == null ? "null" : "\"" + label.game.name() + "\"")
+                .append(",\"labelGame\":").append(label == null || label.game == null ? "null" : "\"" + label.game.name() + "\"");
+        if (label == SurveyLabel.OTHER) b.append(",\"other\":\"").append(esc(SurveyLabel.cleanName(otherName))).append('"');
+        b.append(",\"via\":\"").append(esc(via)).append('"')
                 .append(",\"app\":\"").append(app == null ? "" : app.name()).append('"');
         names(b.append(",\"also\":"), also);
         b.append(",\"share\":").append(f(share)).append(",\"score\":").append(f(score))
@@ -170,6 +176,15 @@ public final class SurveyRecord {
     public static String labelOf(String line) {
         Matcher m = Pattern.compile("\"label\":\"([A-Z]+)\"").matcher(line);
         return m.find() ? m.group(1) : null;
+    }
+
+    /** True if the tester said the app was right, false if wrong, null for not sure, Other or a bad line. */
+    public static Boolean verdictOf(String line) {
+        if (line == null) return null;
+        Matcher g = Pattern.compile("\"labelGame\":\"([A-Z]+)\"").matcher(line);
+        Matcher a = Pattern.compile("\"app\":\"([A-Z]+)\"").matcher(line);
+        if (!g.find() || !a.find()) return null;
+        return g.group(1).equals(a.group(1));
     }
 
     /**

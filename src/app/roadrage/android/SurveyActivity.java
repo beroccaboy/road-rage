@@ -17,6 +17,8 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.TextureView;
 import android.view.WindowManager;
+import android.text.InputFilter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
@@ -114,7 +116,8 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                 try {
                     final SurveyStore.LoadResult r = store.load(runId);
                     final int n = store.count();
-                    main.post(new Runnable() { @Override public void run() { view.setSaved(n); } });
+                    final int[] tally = store.tally();
+                    main.post(new Runnable() { @Override public void run() { view.setSaved(n, tally); } });
                     if (r.notDeleted > 0) toast("Couldn't delete " + r.notDeleted + " old survey file(s). Try Delete all after sending.");
                     if (r.dropped > 0) toast(r.dropped + " saved line(s) couldn't be read and were left out.");
                 } catch (final Exception e) {
@@ -295,7 +298,25 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         view.unfreeze();
     }
 
-    @Override public void onLabel(final Frame f, final Detection d, final SurveyLabel label) {
+    /** Other: asks for a short name for the colour, such as "pearl white-blue", then saves it. */
+    @Override public void onOther(final Frame f, final Detection d) {
+        final EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint("e.g. pearl white-blue");
+        name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(30)});
+        new AlertDialog.Builder(this)
+                .setTitle("What would you call this colour?")
+                .setView(name)
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dlg, int w) {
+                        onLabel(f, d, SurveyLabel.OTHER, SurveyLabel.cleanName(name.getText().toString()), "pick");
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    @Override public void onLabel(final Frame f, final Detection d, final SurveyLabel label, final String otherName, final String via) {
         final SurveyRecord r = new SurveyRecord();
         r.session = runId;
         r.frame = f.id;
@@ -304,6 +325,8 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         r.frameWidth = f.width;
         r.frameHeight = f.height;
         r.label = label;
+        r.otherName = otherName == null ? "" : otherName;
+        r.via = via;
         r.app = d.colour;
         r.also = d.also;
         r.score = d.score;
@@ -323,8 +346,9 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                 try {
                     store.save(r);
                     final int n = store.count();
+                    final int[] tally = store.tally();
                     main.post(new Runnable() {
-                        @Override public void run() { view.setSaved(n); view.markLabelled(f, d, label); }
+                        @Override public void run() { view.setSaved(n, tally); view.markLabelled(f, d, label); }
                     });
                 } catch (Exception e) {
                     Log.e(TAG, "Save failed", e);
@@ -343,7 +367,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                 main.post(new Runnable() {
                     @Override public void run() {
                         if (!ready) { toast("The saved cars haven't been read yet."); return; }
-                        if (n == 0) { toast("Nothing saved yet. Freeze a picture and label a car first."); return; }
+                        if (n == 0) { toast("Nothing saved yet. Tap a car to check its colour first."); return; }
                         new AlertDialog.Builder(SurveyActivity.this)
                                 .setTitle("Send the survey?")
                                 .setMessage(summary + ".\n\nThe file holds numbers only: your labels, what the app read, the light and colour counts. "
@@ -412,7 +436,8 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                             @Override public void run() {
                                 final boolean ok = store.clear();
                                 final int n = store.count();
-                                main.post(new Runnable() { @Override public void run() { view.setSaved(n); } });
+                                final int[] tally = store.tally();
+                                main.post(new Runnable() { @Override public void run() { view.setSaved(n, tally); } });
                                 if (!ok) toast("Couldn't delete everything. " + n + " saved cars are still there.");
                             }
                         });

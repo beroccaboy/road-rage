@@ -32,6 +32,7 @@ public final class SurveyStoreTest {
         clearReportsWhatsLeft();
         cleanupEvenIfReadFails();
         unlistableFolder();
+        tallyAndOther();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -197,5 +198,24 @@ public final class SurveyStoreTest {
         try { s.zip(); } catch (IOException e) { refused = true; }
         check(refused, "no zip when the outbox can't be checked");
         s.failListing = false;
+    }
+
+    static void tallyAndOther() throws Exception {
+        File[] d = fresh("tally");
+        SurveyStore s = new SurveyStore(d[0], d[1]);
+        s.load("x");
+        s.save(car("f1", 0, SurveyLabel.GREY));            // app read Grey: right
+        s.save(car("f2", 0, SurveyLabel.SILVER));          // Silver plays as Grey: right
+        s.save(car("f3", 0, SurveyLabel.WHITE));           // wrong
+        SurveyRecord other = car("f4", 0, SurveyLabel.OTHER);
+        other.otherName = "pearl white-blue";
+        s.save(other);                                     // neither
+        s.save(car("f5", 0, null));                        // not sure: neither
+        int[] t = s.tally();
+        check(t[0] == 2 && t[1] == 1, "tally: 2 right, 1 wrong, got " + t[0] + "/" + t[1]);
+        check(s.summary().equals("5 cars: 1 White, 1 Silver, 1 Grey, 1 Other, 1 not sure"), "summary counts Other: " + s.summary());
+        SurveyStore again = new SurveyStore(d[0], d[1]);
+        again.load("x");
+        check(again.tally()[0] == 2 && again.tally()[1] == 1, "tally survives a relaunch");
     }
 }
