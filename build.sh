@@ -23,9 +23,11 @@ rm -rf "$OUT" && mkdir -p "$OUT"/{res,gen,classes,dex,libs,apk}
 
 echo "== Core tests"
 mkdir -p "$OUT/test"
-javac -nowarn -d "$OUT/test" $(find src/app/roadrage/core test -name '*.java') src/app/roadrage/android/FrameConverter.java
+javac -nowarn -d "$OUT/test" $(find src/app/roadrage/core test -name '*.java') src/app/roadrage/android/FrameConverter.java \
+  src/app/roadrage/android/SurveyStore.java
 java -cp "$OUT/test" app.roadrage.core.CoreTests
 java -cp "$OUT/test" app.roadrage.android.FrameConverterTest
+java -cp "$OUT/test" app.roadrage.android.SurveyStoreTest
 
 echo "== Unpack LiteRT (TensorFlow Lite)"
 for aar in libs/*.aar; do

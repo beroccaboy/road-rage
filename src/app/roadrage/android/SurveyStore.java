@@ -1,7 +1,5 @@
 package app.roadrage.android;
 
-import android.content.Context;
-
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -21,31 +19,44 @@ import app.roadrage.core.SurveyRecord;
 
 /**
  * Keeps survey results in the app's own storage: one line of numbers per labelled car in
- * records.jsonl, and nothing else. No pictures are written (RR-023). Every change rewrites the
- * whole file through a temporary file, so the file and the count shown never disagree (RR-025).
- * Call everything here off the main thread.
+ * records.jsonl, and nothing else. No pictures are written (RR-023).
+ *
+ * The file on disk is the truth (RR-025). Nothing can be saved, sent or cleared until it has been
+ * read in full. Every save writes a temporary file, checks it, then swaps it in; if anything goes
+ * wrong part way, the list in memory is read back from whatever the file now holds.
+ * Plain Java with no Android calls, so it is tested on a computer. Call it off the main thread.
  */
 final class SurveyStore {
     private final File dir;
     private final File records;
     private final File cache;
-    private final Map<String, String> lines = new LinkedHashMap<>();
+    private Map<String, String> lines = new LinkedHashMap<>();
     private boolean loaded;
+    /** For tests: make the next write fail before or after the swap. */
+    boolean failBeforeSwap, failAfterSwap;
 
-    SurveyStore(Context context) {
-        dir = new File(context.getFilesDir(), "survey");
+    SurveyStore(File filesDir, File cacheDir) {
+        dir = new File(filesDir, "survey");
         records = new File(dir, "records.jsonl");
-        cache = new File(context.getCacheDir(), "survey-out");
+        cache = new File(cacheDir, "survey-out");
+    }
+
+    /** What load had to leave behind: files it couldn't delete. Zero means everything old is gone. */
+    static final class LoadResult {
+        final int upgraded, dropped, notDeleted;
+        LoadResult(int upgraded, int dropped, int notDeleted) { this.upgraded = upgraded; this.dropped = dropped; this.notDeleted = notDeleted; }
     }
 
     /**
-     * Reads the saved records once. Lines from 0.5.4 are upgraded (no time, no device, colours
-     * as counts), pictures 0.5.4 saved are deleted, and lines that are cut short are dropped.
+     * Reads the saved records. Lines from 0.5.4 are upgraded (no time, no device, colours as
+     * counts). Everything else is deleted: 0.5.4 pictures in the survey folder and any zip left in
+     * the outbox, which from 0.5.4 could hold pictures. Saving is allowed only after this succeeds.
      */
-    synchronized void load(String session) throws IOException {
-        if (loaded) return;
-        dir.mkdirs();
-        boolean rewrite = false;
+    synchronized LoadResult load(String session) throws IOException {
+        loaded = false;
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Couldn't make the survey folder");
+        Map<String, String> read = new LinkedHashMap<>();
+        int upgraded = 0, dropped = 0;
         if (records.exists()) {
             Map<String, String> frameIds = new HashMap<>();
             Map<String, Integer> carsInFrame = new HashMap<>();
@@ -54,31 +65,39 @@ final class SurveyStore {
                 String line;
                 while ((line = in.readLine()) != null) {
                     String key = SurveyRecord.keyOf(line);
-                    if (key != null) { lines.put(key, line); continue; }
-                    rewrite = true;
+                    if (key != null) { read.put(key, line); continue; }
                     SurveyRecord old = SurveyRecord.fromLegacy(line, session, frameIds, carsInFrame);
-                    if (old != null) lines.put(old.key(), old.toJson());
+                    if (old != null) { read.put(old.key(), old.toJson()); upgraded++; }
+                    else if (!line.trim().isEmpty()) dropped++;
                 }
             } finally {
                 in.close();
             }
         }
+        if (upgraded > 0 || dropped > 0) write(read);
+        int notDeleted = 0;
         File[] files = dir.listFiles();
-        if (files != null) for (File f : files) if (!f.getName().equals(records.getName())) { f.delete(); }
-        if (rewrite) writeAll();
+        if (files != null) for (File f : files) if (!f.getName().equals(records.getName()) && !delete(f)) notDeleted++;
+        notDeleted += emptyOutbox();
+        lines = read;
         loaded = true;
+        return new LoadResult(upgraded, dropped, notDeleted);
     }
+
+    synchronized boolean isLoaded() { return loaded; }
 
     synchronized int count() { return lines.size(); }
 
     /** Saves a car, or replaces the label if this car in this frame was labelled already. */
     synchronized void save(SurveyRecord r) throws IOException {
-        String key = r.key();
-        String before = lines.put(key, r.toJson());
+        requireLoaded();
+        Map<String, String> next = new LinkedHashMap<>(lines);
+        next.put(r.key(), r.toJson());
         try {
-            writeAll();
+            write(next);
+            lines = next;
         } catch (IOException e) {
-            if (before == null) lines.remove(key); else lines.put(key, before);
+            reconcile();
             throw e;
         }
     }
@@ -99,30 +118,57 @@ final class SurveyStore {
         return b.toString();
     }
 
-    private void writeAll() throws IOException {
-        dir.mkdirs();
+    /** Writes the lines to a temporary file, checks it, then swaps it in for the records file. */
+    private void write(Map<String, String> next) throws IOException {
         File tmp = new File(dir, "records.tmp");
         FileOutputStream os = new FileOutputStream(tmp);
         try {
             Writer w = new OutputStreamWriter(os, "UTF-8");
-            for (String line : lines.values()) { w.write(line); w.write('\n'); }
+            for (String line : next.values()) { w.write(line); w.write('\n'); }
             w.flush();
             os.getFD().sync();
         } finally {
             os.close();
         }
+        if (countGood(tmp) != next.size() || failBeforeSwap) { tmp.delete(); failBeforeSwap = false; throw new IOException("The new records file didn't check out"); }
         if (!tmp.renameTo(records)) { tmp.delete(); throw new IOException("Couldn't replace the records file"); }
-        int onDisk = 0;
-        BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(records), "UTF-8"));
-        try { String line; while ((line = in.readLine()) != null) if (SurveyRecord.keyOf(line) != null) onDisk++; } finally { in.close(); }
-        if (onDisk != lines.size()) throw new IOException("Saved " + onDisk + " records, expected " + lines.size());
+        if (countGood(records) != next.size() || failAfterSwap) { failAfterSwap = false; throw new IOException("The records file didn't check out after saving"); }
     }
 
-    /** Packs the records, and a note on what they hold, into one zip in the cache, ready to share. */
+    /** After a write that may or may not have landed, the list in memory becomes whatever the file holds. */
+    private void reconcile() {
+        Map<String, String> fromDisk = new LinkedHashMap<>();
+        try {
+            if (records.exists()) {
+                BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(records), "UTF-8"));
+                try {
+                    String line;
+                    while ((line = in.readLine()) != null) {
+                        String key = SurveyRecord.keyOf(line);
+                        if (key != null) fromDisk.put(key, line);
+                    }
+                } finally {
+                    in.close();
+                }
+            }
+            lines = fromDisk;
+        } catch (IOException e) {
+            loaded = false; // can't tell what's saved: stop saving until the survey is reopened
+        }
+    }
+
+    private static int countGood(File f) throws IOException {
+        int n = 0;
+        BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+        try { String line; while ((line = in.readLine()) != null) if (SurveyRecord.keyOf(line) != null) n++; } finally { in.close(); }
+        return n;
+    }
+
+    /** Packs the saved records, and a note on what they hold, into one zip in the outbox, ready to share. */
     synchronized File zip() throws IOException {
-        cache.mkdirs();
-        File[] old = cache.listFiles();
-        if (old != null) for (File o : old) o.delete();
+        requireLoaded();
+        if (!cache.isDirectory() && !cache.mkdirs()) throw new IOException("Couldn't make the outbox");
+        if (emptyOutbox() > 0) throw new IOException("Couldn't empty the outbox");
         File out = new File(cache, "RoadRage-survey-" + lines.size() + "cars.zip");
         ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(out));
         try {
@@ -136,6 +182,7 @@ final class SurveyStore {
                     + "label: what the tester said (SILVER kept apart; labelGame is the game colour it counts as). null = not sure.\n"
                     + "app/also/share/score: the app's read. detScore: the detector's own confidence.\n"
                     + "colours: body pixels the classifier sampled, as rrggbb:count, no positions. trail: the read in earlier frames.\n"
+                    + "from 0.5.4: upgraded from the first survey; its Grey may include Silver.\n"
                     + "No pictures, clock times or device details.\n");
             w.flush();
             zip.closeEntry();
@@ -145,11 +192,29 @@ final class SurveyStore {
         return out;
     }
 
-    synchronized void clear() {
-        lines.clear();
+    /** Deletes every saved car and the outbox. True only if all of it is gone. */
+    synchronized boolean clear() {
+        boolean ok = true;
         File[] files = dir.listFiles();
-        if (files != null) for (File f : files) f.delete();
-        File[] out = cache.listFiles();
-        if (out != null) for (File f : out) f.delete();
+        if (files != null) for (File f : files) ok &= delete(f);
+        ok &= emptyOutbox() == 0;
+        reconcile();
+        return ok && lines.isEmpty() && !records.exists();
+    }
+
+    /** Deletes everything in the outbox; returns how many things couldn't be deleted. */
+    private int emptyOutbox() {
+        int failed = 0;
+        File[] old = cache.listFiles();
+        if (old != null) for (File o : old) if (!delete(o)) failed++;
+        return failed;
+    }
+
+    private static boolean delete(File f) {
+        return f.delete() || !f.exists();
+    }
+
+    private void requireLoaded() throws IOException {
+        if (!loaded) throw new IOException("The saved cars haven't been read yet");
     }
 }

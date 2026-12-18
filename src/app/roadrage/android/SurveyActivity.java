@@ -57,6 +57,13 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean busy, resumed, frozen, stalled;
     private volatile int session;
+    /**
+     * Which stretch of unbroken camera this is. It moves on at every pause, resume and unfreeze,
+     * so the trail, the failure count and the retry question never carry from one stretch to the next (RR-026).
+     */
+    private volatile int generation;
+    private int historyGeneration = -1; // detect thread only
+    private AlertDialog retryDialog;
     /** Saving and zipping run here, off the main thread (RR-025). */
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final SecureRandom random = new SecureRandom();
@@ -84,7 +91,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         Ui.hideSystemBars(this);
-        store = new SurveyStore(this);
+        store = new SurveyStore(getFilesDir(), getCacheDir());
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
         textureView = new TextureView(this);
@@ -95,15 +102,36 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         detectThread = new HandlerThread("survey-detect");
         detectThread.start();
         detectHandler = new Handler(detectThread.getLooper());
+        loadSaved();
+    }
+
+    /** Reads the saved cars. Until this works, nothing can be saved, sent or deleted (RR-025). */
+    private void loadSaved() {
         io.execute(new Runnable() {
             @Override public void run() {
                 try {
-                    store.load(runId);
+                    final SurveyStore.LoadResult r = store.load(runId);
                     final int n = store.count();
                     main.post(new Runnable() { @Override public void run() { view.setSaved(n); } });
-                } catch (Exception e) {
+                    if (r.notDeleted > 0) toast("Couldn't delete " + r.notDeleted + " old survey file(s). Try Delete all after sending.");
+                } catch (final Exception e) {
                     Log.e(TAG, "Couldn't read saved records", e);
-                    toast("Couldn't read the saved cars.");
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            if (isFinishing()) return;
+                            new AlertDialog.Builder(SurveyActivity.this)
+                                    .setTitle("Couldn't read the saved cars")
+                                    .setMessage("Nothing can be saved until they're read. Try again, or close the survey.")
+                                    .setCancelable(false)
+                                    .setPositiveButton("Try again", new DialogInterface.OnClickListener() {
+                                        @Override public void onClick(DialogInterface d, int w) { loadSaved(); }
+                                    })
+                                    .setNegativeButton("Close", new DialogInterface.OnClickListener() {
+                                        @Override public void onClick(DialogInterface d, int w) { finish(); }
+                                    })
+                                    .show();
+                        }
+                    });
                 }
             }
         });
@@ -114,6 +142,8 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         Ui.hideSystemBars(this);
         resumed = true;
         session++;
+        generation++;
+        stalled = false;
         if (hasCamera()) startCamera();
         else if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST);
     }
@@ -122,6 +152,8 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         super.onPause();
         resumed = false;
         session++;
+        generation++;
+        if (retryDialog != null) { retryDialog.dismiss(); retryDialog = null; }
         if (camera != null) { camera.close(); camera = null; }
     }
 
@@ -164,10 +196,12 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
             @Override public void onFrame(final byte[] nv21, final int width, final int height, final int rotation, final Runnable done) {
                 if (busy || frozen || stalled || s != session) { done.run(); return; }
                 busy = true;
+                final int g = generation;
                 detectHandler.post(new Runnable() {
                     @Override public void run() {
                         try {
-                            if (s != session) { done.run(); return; }
+                            if (s != session || g != generation) { done.run(); return; }
+                            if (g != historyGeneration) { recent.clear(); failures = 0; historyGeneration = g; }
                             try {
                                 // Exactly as the game does it, so the survey sees what the game sees.
                                 int step = Math.max(1, Math.max(width, height) / 640);
@@ -177,6 +211,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                             }
                             if (detector == null) detector = new CarDetector(SurveyActivity.this);
                             List<Detection> found = detector.detect(converter.argb, converter.outWidth, converter.outHeight);
+                            if (s != session || g != generation) return; // the camera moved on while we looked
                             final Frame f = new Frame();
                             f.argb = converter.argb.clone();
                             f.width = converter.outWidth;
@@ -195,12 +230,15 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                             while (recent.size() > SurveyRecord.TRAIL_FRAMES) recent.removeFirst();
                             failures = 0;
                             main.post(new Runnable() {
-                                @Override public void run() { if (!frozen && s == session) view.setLive(f); }
+                                @Override public void run() { if (!frozen && s == session && g == generation) view.setLive(f); }
                             });
                         } catch (Throwable t) {
                             Log.e(TAG, "Detection failed", t);
                             if (detector != null) { try { detector.close(); } catch (Throwable ignored) { } detector = null; }
-                            if (++failures >= MAX_FAILURES) { stalled = true; main.post(new Runnable() { @Override public void run() { askRetry(); } }); }
+                            if (s == session && g == generation && g == historyGeneration && ++failures >= MAX_FAILURES) {
+                                stalled = true;
+                                main.post(new Runnable() { @Override public void run() { askRetry(g); } });
+                            }
                         } finally {
                             busy = false;
                         }
@@ -250,6 +288,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
     }
 
     @Override public void onUnfreeze() {
+        generation++; // the trail doesn't reach back over the time the picture was frozen
         frozen = false;
         view.unfreeze();
     }
@@ -296,10 +335,12 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
     @Override public void onSend() {
         io.execute(new Runnable() {
             @Override public void run() {
+                final boolean ready = store.isLoaded();
                 final int n = store.count();
                 final String summary = store.summary();
                 main.post(new Runnable() {
                     @Override public void run() {
+                        if (!ready) { toast("The saved cars haven't been read yet."); return; }
                         if (n == 0) { toast("Nothing saved yet. Freeze a picture and label a car first."); return; }
                         new AlertDialog.Builder(SurveyActivity.this)
                                 .setTitle("Send the survey?")
@@ -341,19 +382,21 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
     }
 
     /** After a few failures in a row the car finder stops and asks, rather than failing quietly (RR-015). */
-    private void askRetry() {
-        if (isFinishing()) return;
-        new AlertDialog.Builder(this)
+    private void askRetry(final int g) {
+        if (isFinishing() || !resumed || g != generation || retryDialog != null) return;
+        retryDialog = new AlertDialog.Builder(this)
                 .setTitle("The car finder stopped working")
                 .setMessage("Try again, or close the survey. Your saved cars are kept.")
                 .setCancelable(false)
                 .setPositiveButton("Try again", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
-                        detectHandler.post(new Runnable() { @Override public void run() { failures = 0; stalled = false; } });
+                        retryDialog = null;
+                        generation++; // a fresh start: failure count and trail begin again
+                        stalled = false;
                     }
                 })
                 .setNegativeButton("Close", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int w) { finish(); }
+                    @Override public void onClick(DialogInterface d, int w) { retryDialog = null; finish(); }
                 })
                 .show();
     }
@@ -366,8 +409,10 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                     @Override public void onClick(DialogInterface d, int w) {
                         io.execute(new Runnable() {
                             @Override public void run() {
-                                store.clear();
-                                main.post(new Runnable() { @Override public void run() { view.setSaved(0); } });
+                                final boolean ok = store.clear();
+                                final int n = store.count();
+                                main.post(new Runnable() { @Override public void run() { view.setSaved(n); } });
+                                if (!ok) toast("Couldn't delete everything. " + n + " saved cars are still there.");
                             }
                         });
                     }
