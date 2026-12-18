@@ -9,10 +9,16 @@ public final class Track {
     public final Box box;
     public final long firstSeenMs;
     final float[] colourVotes = new float[CarColour.values().length];
-    /** Votes for "could also be this pale colour", from frames in hard sun. */
-    final float[] alsoVotes = new float[CarColour.values().length];
-    /** A pale car counts for the other pale colour too once this share of its votes says it could be. */
-    static final float ALSO_PALE_TRACK_SHARE = 0.40f;
+    /**
+     * For each colour, the share of recent frames that said this car could also be it (a running
+     * average). Only hard-sun frames ever say so, so it is zero under cloud and fades within a few
+     * frames when the light changes (RR-020).
+     */
+    final float[] alsoShare = new float[CarColour.values().length];
+    /** How fast alsoShare follows new frames: each frame moves it this far towards 0 or 1. */
+    static final float ALSO_RATE = 0.25f;
+    /** The car counts for another colour while at least this share of recent frames says it could be. */
+    static final float ALSO_TRACK_SHARE = 0.40f;
     int framesSeen;
     int missedFrames;
     boolean confirmed;
@@ -32,19 +38,25 @@ public final class Track {
 
     void vote(Detection d) {
         vote(d.colour, d.score);
-        if (d.alsoPale != null) alsoVotes[d.alsoPale.ordinal()] += d.score;
+        for (int i = 0; i < alsoShare.length; i++) {
+            boolean said = false;
+            for (CarColour a : d.also) if (a.ordinal() == i) said = true;
+            alsoShare[i] += ((said ? 1f : 0f) - alsoShare[i]) * ALSO_RATE;
+        }
     }
 
     /**
-     * True when this car can be caught for the target colour: its own colour, or, for a pale car
-     * in hard sun where silver and white look alike, the other pale colour once enough frames said so.
+     * True when this car can be caught for the target colour. Its own colour always counts.
+     * Another colour counts only for a pale car with recent hard-sun evidence that it could be
+     * that colour: the other pale colour (silver and white look alike in sun), or Blue where
+     * blue sky tint was corrected away. Ordinary mixed votes never make a car match twice (RR-020).
      */
     public boolean matches(CarColour target) {
         CarColour c = colour();
         if (c == target) return true;
-        if (!isPale(c) || !isPale(target)) return false;
-        float own = colourVotes[c.ordinal()];
-        return own > 0f && alsoVotes[target.ordinal()] + colourVotes[target.ordinal()] >= ALSO_PALE_TRACK_SHARE * own;
+        if (target == null || !isPale(c)) return false;
+        if (!isPale(target) && target != CarColour.BLUE) return false;
+        return alsoShare[target.ordinal()] >= ALSO_TRACK_SHARE;
     }
 
     static boolean isPale(CarColour c) { return c == CarColour.WHITE || c == CarColour.GREY; }

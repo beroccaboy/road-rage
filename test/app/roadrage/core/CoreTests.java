@@ -39,6 +39,10 @@ public final class CoreTests {
         hudCard();
         sunnyFieldCars();
         sunnyTrack();
+        blueCarsStayBlue();
+        whiteCutSmooth();
+        mixedVotesAndFading();
+        brightSkyOvercast();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -446,15 +450,20 @@ public final class CoreTests {
      * and real blue and black cars must keep their colour outright.
      */
     static void sunnyFieldCars() {
+        int strict = 0, catchable = 0;
         for (FieldSamples.Car car : FieldSamples.CARS) {
             ColourClassifier.Light light = new ColourClassifier.Light(car.level, car.contrast);
             ColourClassifier.Result r = ColourClassifier.classify(car.pixels, car.pixels.length, light);
             boolean pale = car.truth == CarColour.WHITE || car.truth == CarColour.GREY;
-            boolean ok = pale ? (r.colour == car.truth || r.alsoPale == car.truth) : r.colour == car.truth;
-            check(ok, car.name + ": reads " + r.colour + (r.alsoPale == null ? "" : " or " + r.alsoPale) + ", should be " + car.truth);
-            if (!pale) check(r.alsoPale == null, car.name + ": a " + car.truth + " car is never also pale");
-            if (!light.sunny) check(r.alsoPale == null, car.name + ": under cloud a pale car is one colour, not either");
+            if (r.colour == car.truth) strict++;
+            boolean ok = r.colour == car.truth || (pale && r.couldAlsoBe(car.truth));
+            if (ok) catchable++;
+            check(ok, car.name + ": reads " + r.colour + alsoText(r) + ", should be " + car.truth);
+            if (!pale) check(r.colour == car.truth, car.name + ": a " + car.truth + " car keeps its colour outright");
+            if (!light.sunny) check(r.also.length == 0, car.name + ": under cloud a car is one colour, not either");
         }
+        System.out.println("field cars: strict " + strict + "/" + FieldSamples.CARS.length
+                + ", catchable " + catchable + "/" + FieldSamples.CARS.length);
         check(!new ColourClassifier.Light(0.41f, 0.31f).sunny, "overcast field photos are not hard sun");
         check(new ColourClassifier.Light(0.46f, 0.44f).sunny, "the silver sedan's photo is hard sun");
         float eps = 0.001f;
@@ -472,6 +481,65 @@ public final class CoreTests {
         check(ColourClassifier.classify(painted, 40, sun).colour == CarColour.BLUE, "a blue car with some pale shine still reads blue");
     }
 
+    static String alsoText(ColourClassifier.Result r) {
+        StringBuilder b = new StringBuilder();
+        for (CarColour c : r.also) b.append(" or ").append(c);
+        return b.toString();
+    }
+
+    /** RR-021: blue cars stay catchable as Blue under cloud and in sun, at box and track level. */
+    static void blueCarsStayBlue() {
+        ColourClassifier.Light cloud = new ColourClassifier.Light(0.50f, 0.30f);
+        ColourClassifier.Light sun = new ColourClassifier.Light(0.50f, 0.50f);
+        int[][] blues = {
+            {80, 120, 200},   // Dot's example: s 0.60
+            {150, 170, 215},  // pale blue: s 0.30
+            {90, 105, 140},   // dusty blue: s 0.36
+            {40, 70, 150},    // ordinary blue paint
+        };
+        String[] names = {"mid blue", "pale blue", "dusty blue", "deep blue"};
+        for (int k = 0; k < blues.length; k++) {
+            for (int n : new int[]{40, 6}) { // a full car, and a few pixels from a distant one
+                int[] px = new int[n];
+                for (int i = 0; i < n; i++) px[i] = rgb(blues[k][0], blues[k][1], blues[k][2]);
+                ColourClassifier.Result c = ColourClassifier.classify(px, n, cloud);
+                check(c.colour == CarColour.BLUE && c.also.length == 0, names[k] + " (" + n + " px) under cloud reads Blue, got " + c.colour + alsoText(c));
+                ColourClassifier.Result s = ColourClassifier.classify(px, n, sun);
+                check(s.colour == CarColour.BLUE || s.couldAlsoBe(CarColour.BLUE), names[k] + " (" + n + " px) in sun can still be caught as Blue, got " + s.colour + alsoText(s));
+            }
+        }
+        // Track level: a blue car that hard sun reads as pale can still be caught for Blue.
+        Tracker tr = new Tracker();
+        Box b = new Box(0.3f, 0.3f, 0.6f, 0.6f);
+        long t = 0;
+        for (int i = 0; i < 8; i++)
+            tr.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.WHITE, CarColour.BLUE)), t += 100);
+        check(tr.snapshot().get(0).matches(CarColour.BLUE), "a sun-washed blue car can be caught as Blue");
+        Tracker tc = new Tracker();
+        for (int i = 0; i < 8; i++)
+            tc.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.BLUE)), t += 100);
+        check(tc.snapshot().get(0).matches(CarColour.BLUE), "a blue car under cloud is Blue");
+        check(!tc.snapshot().get(0).matches(CarColour.WHITE), "and not White");
+    }
+
+    /** RR-022: the white cut moves smoothly with contrast, with no step at the sun boundaries. */
+    static void whiteCutSmooth() {
+        for (float level : new float[]{0.30f, 0.46f, 0.70f, 0.90f}) {
+            float worst = 0f, prev = ColourClassifier.whiteCut(level, 0f);
+            for (float c = 0.005f; c <= 1.0001f; c += 0.005f) {
+                float cut = ColourClassifier.whiteCut(level, c);
+                worst = Math.max(worst, Math.abs(cut - prev));
+                check(cut >= prev - 1e-6f, "the white cut never drops as contrast rises, level " + level + " contrast " + c);
+                prev = cut;
+            }
+            check(worst <= 0.0051f, "no step in the white cut at level " + level + ", biggest step " + worst);
+            for (float edge : new float[]{0.35f, 0.40f}) {
+                float d = Math.abs(ColourClassifier.whiteCut(level, edge + 0.01f) - ColourClassifier.whiteCut(level, edge - 0.01f));
+                check(d <= 0.021f, "white cut either side of contrast " + edge + " at level " + level + " differs by " + d);
+            }
+        }
+    }
+
     /** In hard sun a silver car that keeps reading White can be caught as Grey, and the catch counts as Grey. */
     static void sunnyTrack() {
         Tracker tr = new Tracker();
@@ -479,7 +547,8 @@ public final class CoreTests {
         long t = 0;
         for (int i = 0; i < 8; i++) {
             List<Detection> d = new ArrayList<>();
-            d.add(new Detection(b.copy(), 0.8f, CarColour.WHITE, i % 4 == 0 ? null : CarColour.GREY));
+            d.add(i % 4 == 0 ? new Detection(b.copy(), 0.8f, CarColour.WHITE)
+                    : new Detection(b.copy(), 0.8f, CarColour.WHITE, CarColour.GREY));
             tr.update(d, t += 100);
         }
         Track car = tr.snapshot().get(0);
@@ -503,9 +572,86 @@ public final class CoreTests {
             List<Track> tracks = tr.snapshot();
             TapResult r = g.tap(b.centerX(), b.centerY(), tracks, t + 10);
             check(r.kind == TapResult.Kind.CAUGHT && r.colour == CarColour.GREY, "tapping the silver car for Grey catches it as Grey");
+            check(g.caught(CarColour.GREY) == 1 && g.caught(CarColour.WHITE) == 0, "the catch counts once, as Grey only");
+            TapResult again = g.tap(b.centerX(), b.centerY(), tracks, t + 20);
+            check(again.kind == TapResult.Kind.ALREADY_CAUGHT, "the same car can't be caught twice, got " + again.kind);
+            check(g.caught(CarColour.GREY) == 1 && g.caught(CarColour.WHITE) == 0, "still counted once after a second tap");
         } else {
             check(false, "the game never asked for Grey");
         }
+    }
+
+    /** RR-020: ordinary mixed votes never make a car match two colours; sun leniency fades when the sun goes. */
+    static void mixedVotesAndFading() {
+        Box b = new Box(0.3f, 0.3f, 0.6f, 0.6f);
+        long t = 0;
+        CarColour[][] runs = {
+            {CarColour.WHITE, CarColour.GREY, CarColour.WHITE, CarColour.GREY, CarColour.WHITE},
+            {CarColour.GREY, CarColour.WHITE, CarColour.GREY, CarColour.WHITE, CarColour.GREY},
+        };
+        for (CarColour[] run : runs) {
+            Tracker tr = new Tracker();
+            for (CarColour c : run) tr.update(Collections.singletonList(new Detection(b.copy(), 0.8f, c)), t += 100);
+            Track car = tr.snapshot().get(0);
+            CarColour other = car.colour() == CarColour.WHITE ? CarColour.GREY : CarColour.WHITE;
+            check(car.colour() == run[0], "3 to 2 cloudy votes keep the majority colour " + run[0] + ", got " + car.colour());
+            check(car.matches(car.colour()), "the car matches its own colour");
+            check(!car.matches(other), "under cloud a 3-2 " + car.colour() + " car does not also match " + other);
+        }
+        // Sun, then cloud: the car can be either while the sun says so, then only its own colour.
+        Tracker tr = new Tracker();
+        for (int i = 0; i < 6; i++)
+            tr.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.WHITE, CarColour.GREY)), t += 100);
+        check(tr.snapshot().get(0).matches(CarColour.GREY), "in sun the pale car can be Grey");
+        int framesToFade = -1;
+        for (int i = 1; i <= 12; i++) {
+            tr.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.WHITE)), t += 100);
+            if (framesToFade < 0 && !tr.snapshot().get(0).matches(CarColour.GREY)) framesToFade = i;
+        }
+        check(framesToFade > 0 && framesToFade <= 6, "after the sun goes, the Grey option fades within 6 frames, took " + framesToFade);
+        check(tr.snapshot().get(0).matches(CarColour.WHITE), "and the car stays White");
+        // One stray sunny frame is not enough.
+        Tracker one = new Tracker();
+        for (int i = 0; i < 6; i++)
+            one.update(Collections.singletonList(i == 3 ? new Detection(b.copy(), 0.8f, CarColour.WHITE, CarColour.GREY)
+                    : new Detection(b.copy(), 0.8f, CarColour.WHITE)), t += 100);
+        check(!one.snapshot().get(0).matches(CarColour.GREY), "one stray sunny frame doesn't make a white car Grey");
+    }
+
+    /**
+     * Bright-sky overcast stress case: the sky is the top third, so the frame looks more
+     * contrasty than the real overcast photos. Contrast, colour and the either-colour option
+     * are checked separately.
+     */
+    static void brightSkyOvercast() {
+        int w = 320, h = 240;
+        int[] img = scene(w, h, 3, new Box(0.25f, 0.40f, 0.75f, 0.85f),
+                new int[]{rgb(156, 165, 173), rgb(143, 150, 156), rgb(195, 208, 214), rgb(128, 132, 137)});
+        ColourClassifier.Light light = ColourClassifier.light(img, w, h);
+        System.out.println("bright-sky overcast: level " + light.level + ", contrast " + light.contrast + ", sunny " + light.sunny);
+        check(light.contrast > 0.32f, "a bright sky band raises the measured contrast above real overcast, got " + light.contrast);
+        Box box = new Box(0.25f, 0.40f, 0.75f, 0.85f);
+        ColourClassifier.Result white = ColourClassifier.classifyBox(img, w, h, box, light);
+        check(white.colour == CarColour.WHITE || white.couldAlsoBe(CarColour.WHITE), "white car still catchable as White, got " + white.colour + alsoText(white));
+        if (!light.sunny) check(white.also.length == 0, "not sunny, so no either-colour option");
+        int[] dark = scene(w, h, 3, box, new int[]{rgb(62, 66, 69), rgb(57, 60, 63), rgb(78, 84, 87), rgb(50, 52, 55)});
+        ColourClassifier.Result d = ColourClassifier.classifyBox(dark, w, h, box, ColourClassifier.light(dark, w, h));
+        check(d.colour != CarColour.WHITE && !d.couldAlsoBe(CarColour.WHITE), "dark grey car is never White, got " + d.colour + alsoText(d));
+    }
+
+    static int[] scene(int w, int h, int skyDiv, Box box, int[] paint) {
+        int[] img = new int[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                img[y * w + x] = y < h / skyDiv ? rgb(205, 208, 212) : ((x + y) % 3 == 0 ? rgb(70, 110, 60) : rgb(110, 112, 115));
+        int x0 = (int) (box.left * w), x1 = (int) (box.right * w), y0 = (int) (box.top * h), y1 = (int) (box.bottom * h);
+        for (int y = y0; y < y1; y++)
+            for (int x = x0; x < x1; x++) {
+                float fy = (y - y0) / (float) (y1 - y0);
+                int i = (x * 7 + y * 13) % 10;
+                img[y * w + x] = fy < 0.35f ? rgb(30, 32, 36) : (fy > 0.85f || i == 0) ? rgb(25, 25, 27) : paint[i % paint.length];
+            }
+        return img;
     }
 
     static void hudCard() {

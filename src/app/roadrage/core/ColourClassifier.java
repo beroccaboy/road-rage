@@ -12,13 +12,21 @@ public final class ColourClassifier {
         /** Share of the weighted vote that the winning colour got, 0..1. */
         public final float share;
         /**
-         * In harsh sun the camera can't tell silver from white. When the game isn't sure,
-         * this is the other pale colour (White or Grey) the car could also be; otherwise null.
+         * In hard sun only: other colours the car could also be when the game isn't sure.
+         * The other pale colour (silver and white look alike to the camera), and Blue when the
+         * sky-tint correction is what turned a Blue reading pale. Empty otherwise.
          */
-        public final CarColour alsoPale;
-        Result(CarColour colour, float share) { this(colour, share, null); }
-        Result(CarColour colour, float share, CarColour alsoPale) { this.colour = colour; this.share = share; this.alsoPale = alsoPale; }
+        public final CarColour[] also;
+        Result(CarColour colour, float share) { this(colour, share, NONE); }
+        Result(CarColour colour, float share, CarColour[] also) { this.colour = colour; this.share = share; this.also = also; }
+
+        public boolean couldAlsoBe(CarColour c) {
+            for (CarColour a : also) if (a == c) return true;
+            return false;
+        }
     }
+
+    static final CarColour[] NONE = new CarColour[0];
 
     /** The light in one camera frame, worked out once and used for every car in it. */
     public static final class Light {
@@ -103,10 +111,9 @@ public final class ColourClassifier {
      * which would make sunlit silver read white, so strong contrast raises the cut.
      */
     public static float whiteCut(float sceneLight, float contrast) {
+        // Start from the ordinary bounded cut and add the lift, so the cut never jumps where the lift begins (RR-022).
         float lift = Math.max(0f, contrast - CONTRAST_LIFT_FROM);
-        if (lift == 0f) return whiteCut(sceneLight);
-        float cut = sceneLight * WHITE_OVER_SCENE + lift;
-        return cut < DULL_WHITE_CUT ? DULL_WHITE_CUT : (cut > SUN_WHITE_CUT ? SUN_WHITE_CUT : cut);
+        return Math.min(SUN_WHITE_CUT, Math.max(whiteCut(sceneLight), whiteCut(sceneLight) + lift));
     }
 
     /** The light in a frame: its middle brightness and the gap between its darker and brighter quarters. */
@@ -248,12 +255,15 @@ public final class ColourClassifier {
         boolean skyTint = false;
         if (blues > 0) {
             java.util.Arrays.sort(blueSat, 0, blues);
-            skyTint = blueSat[Math.min(blues - 1, (int) (blues * 0.75f))] < BLUE_PAINT_SATURATION;
+            // Only in hard sun under a blue sky does tint happen; under cloud blue stays blue (RR-021).
+            skyTint = light.sunny && blueSat[Math.min(blues - 1, (int) (blues * 0.75f))] < BLUE_PAINT_SATURATION;
         }
         float[] votes = new float[CarColour.values().length];
+        float[] untinted = skyTint ? new float[votes.length] : null;
         float total = 0f;
         for (int i = 0; i < count; i++) {
             CarColour c = got[i];
+            if (untinted != null) untinted[c.ordinal()] += weight(c);
             if (skyTint && c == CarColour.BLUE) c = paleByBrightness(pixels[i], light.whiteCut);
             float w = weight(c);
             votes[c.ordinal()] += w;
@@ -262,12 +272,23 @@ public final class ColourClassifier {
         int best = 0;
         for (int i = 1; i < votes.length; i++) if (votes[i] > votes[best]) best = i;
         CarColour winner = CarColour.values()[best];
-        CarColour also = null;
+        CarColour[] also = NONE;
         if (light.sunny && (winner == CarColour.WHITE || winner == CarColour.GREY)) {
             CarColour other = winner == CarColour.WHITE ? CarColour.GREY : CarColour.WHITE;
-            if (votes[other.ordinal()] >= ALSO_PALE_SHARE * votes[best]) also = other;
+            boolean pale = votes[other.ordinal()] >= ALSO_PALE_SHARE * votes[best];
+            // If the tint correction is what took this car off Blue, Blue stays possible (RR-021).
+            boolean blue = untinted != null && argmax(untinted) == CarColour.BLUE.ordinal();
+            if (pale && blue) also = new CarColour[] { other, CarColour.BLUE };
+            else if (pale) also = new CarColour[] { other };
+            else if (blue) also = new CarColour[] { CarColour.BLUE };
         }
         return new Result(winner, total == 0 ? 0f : votes[best] / total, also);
+    }
+
+    private static int argmax(float[] v) {
+        int best = 0;
+        for (int i = 1; i < v.length; i++) if (v[i] > v[best]) best = i;
+        return best;
     }
 
     static float saturation(int argb) {
