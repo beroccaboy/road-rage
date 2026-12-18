@@ -6,6 +6,8 @@ The level is the first 4 bytes (little-endian) of the description of the note na
 rather than readelf's text, and refuses anything it can't read with certainty: a file that
 isn't a little-endian ELF, a missing or cut section, a note whose sizes run past the section,
 a description shorter than 4 bytes, or more than one Android ident note with different levels.
+The last note in the section may leave out its final alignment padding (up to 3 bytes), as some
+linkers do; its name and description must still be whole.
 
 Usage: elf_android_api.py LIB.so      -> prints the level, exits 0
        exits 1 with a reason on stderr when the level can't be read with certainty.
