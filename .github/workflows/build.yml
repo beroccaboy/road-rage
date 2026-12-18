@@ -44,6 +44,24 @@ jobs:
       - name: Third-party parts (checked against deps.sha256)
         run: ./fetch-deps.sh
 
+      # RR-017: this build doesn't merge library manifests, so check by hand that no
+      # library needs a newer Android than the app's minimum, or other libraries.
+      - name: Library minimum Android and dependencies
+        run: |
+          app=$(sed -n 's/.*android:minSdkVersion="\([0-9]*\)".*/\1/p' AndroidManifest.xml)
+          echo "App minSdk: $app"; bad=0
+          for aar in libs/*.aar; do
+            m=$(unzip -p "$aar" AndroidManifest.xml | sed -n 's/.*minSdkVersion="\([0-9]*\)".*/\1/p' | head -1)
+            echo "$aar minSdk ${m:-none}"
+            if [ -n "$m" ] && [ "$m" -gt "$app" ]; then bad=1; fi
+            unzip -p "$aar" AndroidManifest.xml | grep -E "uses-permission|<uses-library" || true
+          done
+          for so in $(unzip -Z1 libs/litert-1.4.0.aar 'jni/*.so'); do
+            unzip -p libs/litert-1.4.0.aar "$so" > /tmp/lib.so
+            echo "$so needs: $(readelf -dW /tmp/lib.so | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ')"
+          done
+          [ "$bad" = 0 ] || { echo "A library needs a newer Android than the app's minSdk"; exit 1; }
+
       - name: Tests and APK
         run: ABIS="arm64-v8a x86_64" ./build.sh
 
