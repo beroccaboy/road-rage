@@ -24,7 +24,8 @@ jobs:
       - name: Android tools from the build machine's SDK
         run: |
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          PLATFORM=$(ls -d "$ANDROID_HOME"/platforms/android-[0-9]* | sort -V | tail -1)
+          PLATFORM="$ANDROID_HOME/platforms/android-36"   # pinned to the target API (RR-006)
+          [ -f "$PLATFORM/android.jar" ] || { echo "android-36 platform missing"; ls "$ANDROID_HOME/platforms"; exit 1; }
           echo "Build tools: $BT"; echo "Platform: $PLATFORM"
           echo "$BT" >> "$GITHUB_PATH"
           echo "ANDROID_JAR=$PLATFORM/android.jar" >> "$GITHUB_ENV"
