@@ -33,6 +33,7 @@ All art and sound are made in this project, so nothing needs a licence:
 - (0.4.2) If car spotting fails, only the session it failed in stops; a failure left over from before a pause is ignored, and the game offers Try again, the demo or Back.
 - (0.4.3) Ten simple colours a child can name: silver and grey are one colour, Grey, and off-whites count as White. Silver cars already in a garage count as Grey.
 - (0.4.4) White is judged against the light of the whole scene, so dull or dusty white cars under grey skies count as White. In bright light the old white level stays, so grey cars don't pass as white (`ColourClassifier.sceneLight`, `whiteCut`).
+- (0.5.2) Colours in hard sun: blue sky no longer turns grey cars Blue, deep shadows no longer make silver read White, and in hard sun a pale car the camera can't settle counts as White or Grey, whichever was asked for. Tested on sampled pixels from field photos (no photos kept).
 - (0.5.1) Minimum Android 8.0 for the new car-spotting library (RR-017), and the target card in the top bar always clears the score and garage (RR-018).
 - (0.5.0) Ready for Google Play: targets Android 16 (API 36), with the back button and back gesture handled the Android 16 way (`BackGesture`), and a Play bundle build (`build-bundle.sh`). Car spotting moves from TensorFlow Lite 2.16.1 to LiteRT 1.4.0, whose native code suits phones with 16 KB memory pages, as Play requires. LiteRT needs Android 8.0 (API 26) or newer, so that is now the minimum (was Android 7.0).
 

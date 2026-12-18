@@ -117,7 +117,7 @@ final class CarDetector {
         for (int i = 0; i < maxDetections; i++) if (scr[i] > 1.0001f) { swapped = true; break; }
         if (swapped) { float[] t = cls; cls = scr; scr = t; }
 
-        float whiteCut = ColourClassifier.whiteCut(ColourClassifier.sceneLight(argb, width, height));
+        ColourClassifier.Light light = ColourClassifier.light(argb, width, height);
         int found = Math.min(maxDetections, Math.max(0, Math.round(count[0])));
         List<Detection> raw = new ArrayList<>();
         for (int i = 0; i < found; i++) {
@@ -125,8 +125,8 @@ final class CarDetector {
             float[] b = boxes[0][i]; // ymin, xmin, ymax, xmax
             Box box = new Box(clamp01(b[1]), clamp01(b[0]), clamp01(b[3]), clamp01(b[2]));
             if (box.width() < MIN_SIZE || box.height() < MIN_SIZE) continue;
-            ColourClassifier.Result colour = ColourClassifier.classifyBox(argb, width, height, box, whiteCut);
-            raw.add(new Detection(box, scr[i] * (0.5f + 0.5f * colour.share), colour.colour));
+            ColourClassifier.Result colour = ColourClassifier.classifyBox(argb, width, height, box, light);
+            raw.add(new Detection(box, scr[i] * (0.5f + 0.5f * colour.share), colour.colour, colour.alsoPale));
         }
         return suppressOverlaps(raw);
     }

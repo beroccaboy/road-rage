@@ -11,7 +11,32 @@ public final class ColourClassifier {
         public final CarColour colour;
         /** Share of the weighted vote that the winning colour got, 0..1. */
         public final float share;
-        Result(CarColour colour, float share) { this.colour = colour; this.share = share; }
+        /**
+         * In harsh sun the camera can't tell silver from white. When the game isn't sure,
+         * this is the other pale colour (White or Grey) the car could also be; otherwise null.
+         */
+        public final CarColour alsoPale;
+        Result(CarColour colour, float share) { this(colour, share, null); }
+        Result(CarColour colour, float share, CarColour alsoPale) { this.colour = colour; this.share = share; this.alsoPale = alsoPale; }
+    }
+
+    /** The light in one camera frame, worked out once and used for every car in it. */
+    public static final class Light {
+        /** Middle brightness of the scene, 0..1. */
+        public final float level;
+        /** How far apart the scene's darker and brighter quarters are: hard sun and shadow make this large. */
+        public final float contrast;
+        /** Brightness above which a pale pixel counts as white. */
+        public final float whiteCut;
+        /** True in hard sun with deep shadows, where silver and white look alike to the camera. */
+        public final boolean sunny;
+
+        public Light(float level, float contrast) {
+            this.level = level;
+            this.contrast = contrast;
+            this.whiteCut = ColourClassifier.whiteCut(level, contrast);
+            this.sunny = contrast >= SUNNY_CONTRAST;
+        }
     }
 
     private ColourClassifier() {}
@@ -22,6 +47,22 @@ public final class ColourClassifier {
     public static final float DULL_WHITE_CUT = 0.55f;
     /** How far above the scene's middle brightness a pale car must be to count as white. */
     static final float WHITE_OVER_SCENE = 1.25f;
+    /** The highest white cut, reached only in hard sun. */
+    public static final float SUN_WHITE_CUT = 0.90f;
+    /** Scene contrast above which part of it lifts the white cut: shadows drag the middle brightness down in sun. */
+    static final float CONTRAST_LIFT_FROM = 0.35f;
+    /** Scene contrast from which the scene counts as hard sun (overcast field photos measured 0.30-0.32, sunny ones 0.44-0.53). */
+    public static final float SUNNY_CONTRAST = 0.40f;
+    /** Below this brightness a pale pixel is black (shade on dark grey paint sits just above it). */
+    static final float GREY_FLOOR = 0.25f;
+    /**
+     * Blue sky tints grey and silver cars blue where they face it. Real blue paint is strongly blue
+     * somewhere on the car; if even the bluer quarter of a car's blue pixels is weaker than this,
+     * the blue is sky tint and those pixels count as pale.
+     */
+    static final float BLUE_PAINT_SATURATION = 0.70f;
+    /** In sun, the other pale colour counts too when it has at least this share of the winner's votes. */
+    static final float ALSO_PALE_SHARE = 0.20f;
 
     /**
      * How bright the whole scene is, 0..1: the middle brightness of a coarse grid over the frame.
@@ -57,6 +98,51 @@ public final class ColourClassifier {
         return cut < DULL_WHITE_CUT ? DULL_WHITE_CUT : (cut > BRIGHT_WHITE_CUT ? BRIGHT_WHITE_CUT : cut);
     }
 
+    /**
+     * As above, lifted in hard sun. Deep shadows pull a sunny scene's middle brightness down,
+     * which would make sunlit silver read white, so strong contrast raises the cut.
+     */
+    public static float whiteCut(float sceneLight, float contrast) {
+        float lift = Math.max(0f, contrast - CONTRAST_LIFT_FROM);
+        if (lift == 0f) return whiteCut(sceneLight);
+        float cut = sceneLight * WHITE_OVER_SCENE + lift;
+        return cut < DULL_WHITE_CUT ? DULL_WHITE_CUT : (cut > SUN_WHITE_CUT ? SUN_WHITE_CUT : cut);
+    }
+
+    /** The light in a frame: its middle brightness and the gap between its darker and brighter quarters. */
+    public static Light light(int[] image, int width, int height) {
+        if (width <= 0 || height <= 0) return new Light(1f, 0f);
+        int[] hist = brightnessGrid(image, width, height);
+        int n = 0;
+        for (int k : hist) n += k;
+        return new Light(quantile(hist, n, 0.50f), quantile(hist, n, 0.75f) - quantile(hist, n, 0.25f));
+    }
+
+    private static int[] brightnessGrid(int[] image, int width, int height) {
+        final int cols = 32, rows = 24;
+        int[] hist = new int[256];
+        for (int j = 0; j < rows; j++) {
+            int y = Math.min(height - 1, (int) ((j + 0.5f) * height / rows));
+            for (int i = 0; i < cols; i++) {
+                int x = Math.min(width - 1, (int) ((i + 0.5f) * width / cols));
+                int p = image[y * width + x];
+                int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                hist[Math.max(r, Math.max(g, b))]++;
+            }
+        }
+        return hist;
+    }
+
+    /** The brightness below which the given fraction of the grid falls (the same count rule as sceneLight). */
+    private static float quantile(int[] hist, int n, float q) {
+        int k = (int) (n * q), seen = 0;
+        for (int v = 0; v < 256; v++) {
+            seen += hist[v];
+            if (seen > k) return v / 255f;
+        }
+        return 1f;
+    }
+
     /** Classifies one pixel (0xAARRGGBB, alpha ignored), as in a bright scene. */
     public static CarColour classifyPixel(int argb) { return classifyPixel(argb, BRIGHT_WHITE_CUT); }
 
@@ -70,7 +156,7 @@ public final class ColourClassifier {
         if (v < 0.20f) return CarColour.BLACK;
         if (s < 0.20f || (max - min) < 28) {
             if (v > whiteCut) return CarColour.WHITE; // white and off-white, in this light
-            if (v > 0.28f) return CarColour.GREY;  // silver and grey are one colour
+            if (v > GREY_FLOOR) return CarColour.GREY;  // silver and grey are one colour
             return CarColour.BLACK;
         }
         float h = hue(r, g, b, max, min);
@@ -127,16 +213,85 @@ public final class ColourClassifier {
      * which skips most of the road, sky and roof glass.
      */
     public static Result classifyBox(int[] image, int width, int height, Box box) {
-        return classifyBox(image, width, height, box, whiteCut(sceneLight(image, width, height)));
+        return classifyBox(image, width, height, box, light(image, width, height));
     }
 
-    /** As above, with the white cut already worked out once for the frame. */
+    /** As above, with the white cut already worked out once for the frame (no sun handling). */
     public static Result classifyBox(int[] image, int width, int height, Box box, float whiteCut) {
+        int[] sample = sampleBox(image, width, height, box);
+        if (sample == null) return new Result(CarColour.GREY, 0f);
+        return classify(sample, sample.length, whiteCut);
+    }
+
+    /** As above, with the frame's light worked out once: handles sky tint and hard sun. */
+    public static Result classifyBox(int[] image, int width, int height, Box box, Light light) {
+        int[] sample = sampleBox(image, width, height, box);
+        if (sample == null) return new Result(CarColour.GREY, 0f);
+        return classify(sample, sample.length, light);
+    }
+
+    /**
+     * Classifies a car's body pixels in the given light. Two things go wrong in bright sun:
+     * blue sky tints grey and silver paint blue where it faces the sky, and silver in sun is as
+     * bright as white in shade. Sky tint is weak blue all over, unlike blue paint, so a car whose
+     * blue is all weak has its blue pixels counted as pale. And in hard sun, where brightness
+     * can't settle silver against white, a close call between them names the other as well.
+     */
+    public static Result classify(int[] pixels, int count, Light light) {
+        CarColour[] got = new CarColour[count];
+        float[] blueSat = new float[count];
+        int blues = 0;
+        for (int i = 0; i < count; i++) {
+            got[i] = classifyPixel(pixels[i], light.whiteCut);
+            if (got[i] == CarColour.BLUE) blueSat[blues++] = saturation(pixels[i]);
+        }
+        boolean skyTint = false;
+        if (blues > 0) {
+            java.util.Arrays.sort(blueSat, 0, blues);
+            skyTint = blueSat[Math.min(blues - 1, (int) (blues * 0.75f))] < BLUE_PAINT_SATURATION;
+        }
+        float[] votes = new float[CarColour.values().length];
+        float total = 0f;
+        for (int i = 0; i < count; i++) {
+            CarColour c = got[i];
+            if (skyTint && c == CarColour.BLUE) c = paleByBrightness(pixels[i], light.whiteCut);
+            float w = weight(c);
+            votes[c.ordinal()] += w;
+            total += w;
+        }
+        int best = 0;
+        for (int i = 1; i < votes.length; i++) if (votes[i] > votes[best]) best = i;
+        CarColour winner = CarColour.values()[best];
+        CarColour also = null;
+        if (light.sunny && (winner == CarColour.WHITE || winner == CarColour.GREY)) {
+            CarColour other = winner == CarColour.WHITE ? CarColour.GREY : CarColour.WHITE;
+            if (votes[other.ordinal()] >= ALSO_PALE_SHARE * votes[best]) also = other;
+        }
+        return new Result(winner, total == 0 ? 0f : votes[best] / total, also);
+    }
+
+    static float saturation(int argb) {
+        int r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
+        int max = Math.max(r, Math.max(g, b)), min = Math.min(r, Math.min(g, b));
+        return max == 0 ? 0f : (max - min) / (float) max;
+    }
+
+    static CarColour paleByBrightness(int argb, float whiteCut) {
+        int r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
+        float v = Math.max(r, Math.max(g, b)) / 255f;
+        if (v < 0.20f) return CarColour.BLACK;
+        if (v > whiteCut) return CarColour.WHITE;
+        if (v > GREY_FLOOR) return CarColour.GREY;
+        return CarColour.BLACK;
+    }
+
+    /** The body pixels of a box: its middle band, on a grid about 24 by 16. Null if the box is empty. */
+    static int[] sampleBox(int[] image, int width, int height, Box box) {
         int x0 = clamp((int) ((box.left + box.width() * 0.20f) * width), 0, width - 1);
         int x1 = clamp((int) ((box.right - box.width() * 0.20f) * width), 0, width - 1);
         int y0 = clamp((int) ((box.top + box.height() * 0.35f) * height), 0, height - 1);
         int y1 = clamp((int) ((box.bottom - box.height() * 0.15f) * height), 0, height - 1);
-        if (x1 <= x0 || y1 <= y0) return new Result(CarColour.GREY, 0f);
+        if (x1 <= x0 || y1 <= y0) return null;
         int stepX = Math.max(1, (x1 - x0) / 24);
         int stepY = Math.max(1, (y1 - y0) / 16);
         int[] sample = new int[((x1 - x0) / stepX + 1) * ((y1 - y0) / stepY + 1)];
@@ -146,7 +301,7 @@ public final class ColourClassifier {
                 if (n < sample.length) sample[n++] = image[y * width + x];
             }
         }
-        return classify(sample, n, whiteCut);
+        return n == sample.length ? sample : java.util.Arrays.copyOf(sample, n);
     }
 
     private static int clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }

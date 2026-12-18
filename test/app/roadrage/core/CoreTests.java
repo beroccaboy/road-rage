@@ -37,6 +37,8 @@ public final class CoreTests {
         whiteInDullLight();
         panPastBrightWall();
         hudCard();
+        sunnyFieldCars();
+        sunnyTrack();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -384,12 +386,15 @@ public final class CoreTests {
                 != CarColour.WHITE, "dark grey car in the same dull scene is never white");
     }
 
-    /** Builds an overcast-looking frame (scene light about 0.45) with a car in the box, and classifies the box. */
+    /**
+     * Builds an overcast-looking frame (scene light about 0.45) with a car in the box, and classifies the box.
+     * The sky is the top fifth, so the frame's contrast stays low like the real overcast photos (0.30-0.32).
+     */
     static CarColour boxIn(int w, int h, Box box, int[] paint) {
         int[] img = new int[w * h];
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
-                img[y * w + x] = y < h / 3 ? rgb(205, 208, 212) : ((x + y) % 3 == 0 ? rgb(70, 110, 60) : rgb(110, 112, 115));
+                img[y * w + x] = y < h / 5 ? rgb(205, 208, 212) : ((x + y) % 3 == 0 ? rgb(70, 110, 60) : rgb(110, 112, 115));
         int x0 = (int) (box.left * w), x1 = (int) (box.right * w), y0 = (int) (box.top * h), y1 = (int) (box.bottom * h);
         for (int y = y0; y < y1; y++)
             for (int x = x0; x < x1; x++) {
@@ -435,6 +440,74 @@ public final class CoreTests {
     }
 
     /** RR-018: the target card never overlaps the score or garage pills. */
+    /**
+     * Field test, 18 Dec 2026, bright sun: a silver sedan read White and two dark grey SUVs failed as Grey.
+     * Every car from those photos, plus the earlier overcast whites, must be catchable as its real colour,
+     * and real blue and black cars must keep their colour outright.
+     */
+    static void sunnyFieldCars() {
+        for (FieldSamples.Car car : FieldSamples.CARS) {
+            ColourClassifier.Light light = new ColourClassifier.Light(car.level, car.contrast);
+            ColourClassifier.Result r = ColourClassifier.classify(car.pixels, car.pixels.length, light);
+            boolean pale = car.truth == CarColour.WHITE || car.truth == CarColour.GREY;
+            boolean ok = pale ? (r.colour == car.truth || r.alsoPale == car.truth) : r.colour == car.truth;
+            check(ok, car.name + ": reads " + r.colour + (r.alsoPale == null ? "" : " or " + r.alsoPale) + ", should be " + car.truth);
+            if (!pale) check(r.alsoPale == null, car.name + ": a " + car.truth + " car is never also pale");
+            if (!light.sunny) check(r.alsoPale == null, car.name + ": under cloud a pale car is one colour, not either");
+        }
+        check(!new ColourClassifier.Light(0.41f, 0.31f).sunny, "overcast field photos are not hard sun");
+        check(new ColourClassifier.Light(0.46f, 0.44f).sunny, "the silver sedan's photo is hard sun");
+        float eps = 0.001f;
+        check(Math.abs(ColourClassifier.whiteCut(0.46f, 0.32f) - ColourClassifier.whiteCut(0.46f)) < eps, "overcast contrast leaves the white cut alone");
+        check(ColourClassifier.whiteCut(0.46f, 0.53f) > ColourClassifier.whiteCut(0.46f) + 0.15f, "hard sun lifts the white cut");
+        check(ColourClassifier.whiteCut(0.9f, 0.9f) <= ColourClassifier.SUN_WHITE_CUT + eps, "the sun lift has a ceiling");
+        // Sky tint: weak blue all over is a grey car; strong blue somewhere is blue paint.
+        int[] tinted = new int[40], painted = new int[40];
+        for (int i = 0; i < 40; i++) {
+            tinted[i] = i % 2 == 0 ? rgb(96, 112, 140) : rgb(118, 122, 128);  // s 0.31 and neutral
+            painted[i] = i % 2 == 0 ? rgb(30, 70, 190) : rgb(96, 112, 140);  // s 0.84 and 0.31
+        }
+        ColourClassifier.Light sun = new ColourClassifier.Light(0.5f, 0.5f);
+        check(ColourClassifier.classify(tinted, 40, sun).colour == CarColour.GREY, "a grey car tinted by blue sky reads grey");
+        check(ColourClassifier.classify(painted, 40, sun).colour == CarColour.BLUE, "a blue car with some pale shine still reads blue");
+    }
+
+    /** In hard sun a silver car that keeps reading White can be caught as Grey, and the catch counts as Grey. */
+    static void sunnyTrack() {
+        Tracker tr = new Tracker();
+        Box b = new Box(0.3f, 0.3f, 0.6f, 0.6f);
+        long t = 0;
+        for (int i = 0; i < 8; i++) {
+            List<Detection> d = new ArrayList<>();
+            d.add(new Detection(b.copy(), 0.8f, CarColour.WHITE, i % 4 == 0 ? null : CarColour.GREY));
+            tr.update(d, t += 100);
+        }
+        Track car = tr.snapshot().get(0);
+        check(car.colour() == CarColour.WHITE, "the silver car's own reading is White");
+        check(car.matches(CarColour.GREY), "but in hard sun it can be caught as Grey");
+        check(!car.matches(CarColour.BLACK), "never as a colour it wasn't");
+
+        Tracker cloudy = new Tracker();
+        for (int i = 0; i < 8; i++) {
+            List<Detection> d = new ArrayList<>();
+            d.add(new Detection(b.copy(), 0.8f, CarColour.WHITE));
+            cloudy.update(d, t += 100);
+        }
+        check(!cloudy.snapshot().get(0).matches(CarColour.GREY), "a white car under cloud is not a grey car");
+
+        Game g = new Game(new java.util.Random(3));
+        g.start(t);
+        int guard = 0;
+        while (g.target() != CarColour.GREY && guard++ < 500) g.tap(0.99f, 0.99f, new ArrayList<Track>(), t += 31_000);
+        if (g.target() == CarColour.GREY) {
+            List<Track> tracks = tr.snapshot();
+            TapResult r = g.tap(b.centerX(), b.centerY(), tracks, t + 10);
+            check(r.kind == TapResult.Kind.CAUGHT && r.colour == CarColour.GREY, "tapping the silver car for Grey catches it as Grey");
+        } else {
+            check(false, "the game never asked for Grey");
+        }
+    }
+
     static void hudCard() {
         // Dot's example in dp: score ends at 132, garage starts at 490, screen 700 wide.
         float[] c = HudLayout.targetCard(132, 490, 350, 330, 12, 3);

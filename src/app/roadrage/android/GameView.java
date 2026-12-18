@@ -417,7 +417,9 @@ final class GameView extends View {
             tag(c, "GOLDEN CAR!", cx, top - 8 * dp, Skin.GOLD, Skin.INK);
             return;
         }
-        boolean isTarget = colour == target;
+        // A pale car that could be White or Grey in hard sun shows as the colour asked for.
+        boolean isTarget = target != null && t.matches(target);
+        if (isTarget) colour = target;
         int own = colour.argb | 0xFF000000;
         if (!isTarget) {
             brackets(c, l, top, r, b, 0xFFFFFFFF, 2.5f * dp, 0.55f);

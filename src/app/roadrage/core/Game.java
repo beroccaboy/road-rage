@@ -148,11 +148,12 @@ public final class Game {
             Box zone = t.box.atLeast(MIN_TOUCH_W, MIN_TOUCH_H);
             if (!zone.contains(x, y)) continue;
             int rank = 0;
-            if (!t.caught && (t.golden || t.colour() == target)) rank = zone.containsInner(x, y, DIRECT_HIT) ? 2 : 1;
+            if (!t.caught && (t.golden || t.matches(target))) rank = zone.containsInner(x, y, DIRECT_HIT) ? 2 : 1;
             if (rank > hitRank || (rank == hitRank && t.box.area() < hit.box.area())) { hit = t; hitRank = rank; }
         }
         if (hit == null) return new TapResult(TapResult.Kind.MISSED, null, 0, null);
-        CarColour c = hit.colour();
+        // A pale car that could be either White or Grey in hard sun is caught as the colour asked for.
+        CarColour c = hit.matches(target) ? target : hit.colour();
         if (hit.caught) return new TapResult(TapResult.Kind.ALREADY_CAUGHT, hit, 0, c);
         boolean golden = hit.golden;
         if (c != target && !golden) {

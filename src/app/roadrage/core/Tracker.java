@@ -48,7 +48,7 @@ public final class Tracker {
             b.top += (det.box.top - b.top) * SMOOTHING;
             b.right += (det.box.right - b.right) * SMOOTHING;
             b.bottom += (det.box.bottom - b.bottom) * SMOOTHING;
-            track.vote(det.colour, det.score);
+            track.vote(det);
             track.missedFrames = 0;
             track.framesSeen++;
             if (!track.confirmed && track.framesSeen >= FRAMES_TO_CONFIRM) {
@@ -66,7 +66,7 @@ public final class Tracker {
             if (detUsed[d]) continue;
             Detection det = detections.get(d);
             Track track = new Track(nextId++, det.box, now);
-            track.vote(det.colour, det.score);
+            track.vote(det);
             track.framesSeen = 1;
             tracks.add(track);
         }
