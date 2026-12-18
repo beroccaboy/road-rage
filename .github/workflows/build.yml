@@ -44,6 +44,9 @@ jobs:
       - name: Third-party parts (checked against deps.sha256)
         run: ./fetch-deps.sh
 
+      - name: Native note reader tests (RR-019)
+        run: python3 -I tools/test_elf_android_api.py
+
       # RR-017: this build doesn't merge library manifests, so check by hand that no
       # library needs a newer Android than the app's minimum, or other libraries.
       - name: Library minimum Android and dependencies
@@ -59,14 +62,9 @@ jobs:
           for so in $(unzip -Z1 libs/litert-1.4.0.aar 'jni/*.so'); do
             unzip -p libs/litert-1.4.0.aar "$so" > /tmp/lib.so
             echo "$so needs: $(readelf -dW /tmp/lib.so | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ')"
-            # The Android API the native code was built for: the first 4 bytes (little-endian) of the
-            # description of the note owned by "Android" in section .note.android.ident (RR-019).
-            api=$(readelf -n /tmp/lib.so | awk '
-              /Displaying notes found in:/ { sec = $NF; own = 0; next }
-              sec == ".note.android.ident" && $1 == "Android" { own = 1; next }
-              own && /description data:/ { sub(/.*description data: */, ""); print $4 $3 $2 $1; exit }')
-            if [ -z "$api" ]; then echo "$so has no Android ident note"; bad=1; api=0; fi
-            api=$((16#$api))
+            # The Android API the native code was built for, read from the ELF note itself.
+            # A missing, cut, short or conflicting note fails the build (RR-019).
+            if ! api=$(python3 -I tools/elf_android_api.py /tmp/lib.so); then bad=1; api=0; fi
             echo "$so built for API $api"
             if [ "$api" -gt "$app" ]; then bad=1; fi
           done
