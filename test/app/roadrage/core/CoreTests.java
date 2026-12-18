@@ -35,6 +35,7 @@ public final class CoreTests {
         sessionFailure();
         simpleColours();
         whiteInDullLight();
+        panPastBrightWall();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -396,5 +397,39 @@ public final class CoreTests {
                 img[y * w + x] = fy < 0.35f ? rgb(30, 32, 36) : (fy > 0.85f || i == 0) ? rgb(25, 25, 27) : paint[i % paint.length];
             }
         return ColourClassifier.classifyBox(img, w, h, box).colour;
+    }
+
+    /**
+     * RR-016: on a slow pan past a bright wall the white cut can jump between frames,
+     * so one car's per-frame colour may alternate Grey and White. The track's colour is
+     * a running vote, so its label must not flicker; at most it settles once.
+     */
+    static void panPastBrightWall() {
+        Tracker tr = new Tracker();
+        int changes = 0;
+        CarColour shown = null;
+        for (int f = 0; f < 40; f++) {
+            CarColour frame = f < 5 ? CarColour.GREY : (f % 2 == 0 ? CarColour.WHITE : CarColour.GREY);
+            float dx = f * 0.004f;
+            tr.update(Collections.singletonList(det(0.1f + dx, 0.4f, 0.3f + dx, 0.6f, frame)), f * 100);
+            Track t = tr.snapshot().get(0);
+            if (!t.isConfirmed()) continue;
+            if (shown != null && t.colour() != shown) changes++;
+            shown = t.colour();
+        }
+        check(changes == 0, "alternating grey/white frames don't flicker the label, changes=" + changes);
+        // A real change of light (e.g. leaving shade) may move the label once, not back and forth.
+        tr = new Tracker();
+        changes = 0;
+        shown = null;
+        for (int f = 0; f < 60; f++) {
+            CarColour frame = f < 10 ? CarColour.GREY : CarColour.WHITE;
+            tr.update(Collections.singletonList(det(0.1f, 0.4f, 0.3f, 0.6f, frame)), f * 100);
+            Track t = tr.snapshot().get(0);
+            if (!t.isConfirmed()) continue;
+            if (shown != null && t.colour() != shown) changes++;
+            shown = t.colour();
+        }
+        check(changes <= 1, "a steady change of light moves the label at most once, changes=" + changes);
     }
 }
