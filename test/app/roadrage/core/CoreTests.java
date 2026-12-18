@@ -701,6 +701,10 @@ public final class CoreTests {
                 && j.contains("\"also\":[\"WHITE\"]") && j.contains("\"detScore\":0.8000") && j.contains("\"lightKind\":\"sun\""),
                 "record has label, game label, read, raw detector score and light kind");
         check(j.contains("\"via\":\"pick\"") && !j.contains("\"other\":"), "via written; no other name unless Other");
+        check(j.contains("\"weather\":\"\""), "weather written, empty when not set");
+        r.weather = "rain";
+        check(r.toJson().contains("\"weather\":\"rain\"") && SurveyRecord.keyOf(r.toJson()) != null, "weather kept with the car");
+        r.weather = "";
         check(SurveyRecord.verdictOf(j) == Boolean.TRUE, "Silver against the app's Grey counts as right");
         SurveyRecord o = new SurveyRecord();
         o.session = "ab12cd34"; o.frame = "9f0e1d2d"; o.label = SurveyLabel.OTHER; o.otherName = "Pearl <white>-blue"; o.app = CarColour.WHITE;

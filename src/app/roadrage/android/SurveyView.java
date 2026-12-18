@@ -31,6 +31,7 @@ final class SurveyView extends View {
         void onOther(SurveyActivity.Frame f, Detection d);
         void onSend();
         void onClearAsked();
+        void onWeather();
     }
 
     private static final SurveyLabel[] COLOURS = SurveyLabel.values();
@@ -50,7 +51,8 @@ final class SurveyView extends View {
     private boolean shot;
     private String flash;
     private long flashUntil;
-    private final RectF sendBtn = new RectF(), clearBtn = new RectF(), backBtn = new RectF(), rightBtn = new RectF();
+    private String weather = "";
+    private final RectF sendBtn = new RectF(), clearBtn = new RectF(), backBtn = new RectF(), rightBtn = new RectF(), weatherBtn = new RectF();
     private final RectF[] swatches = new RectF[COLOURS.length + 1];
 
     SurveyView(Context c, Listener listener) {
@@ -76,6 +78,8 @@ final class SurveyView extends View {
         offX = (vw - dispW) / 2f;
         offY = (vh - dispH) / 2f;
     }
+
+    void setWeather(String label) { weather = label == null ? "" : label; invalidate(); }
 
     void setSaved(int n, int[] tally) {
         saved = n;
@@ -148,15 +152,14 @@ final class SurveyView extends View {
         // Top bar.
         fill.setColor(0xCC0B1220);
         c.drawRect(0, 0, w, 52 * dp, fill);
-        String title = "Colour survey  \u00B7  " + saved + (saved == 1 ? " car" : " cars");
-        if (right + wrong > 0) title += "  \u00B7  app right " + right + ", wrong " + wrong + " (" + Math.round(100f * right / (right + wrong)) + "%)";
-        if (f != null && f.light != null) {
-            title += String.format(java.util.Locale.ROOT, "  \u00B7  light %.2f, contrast %.2f%s",
-                    f.light.level, f.light.contrast, f.light.sunny ? " (sun)" : "");
-        }
+        String title = "Survey \u00B7 " + saved + (saved == 1 ? " car" : " cars");
+        if (right + wrong > 0) title += " \u00B7 right " + right + " / wrong " + wrong + " (" + Math.round(100f * right / (right + wrong)) + "%)";
         label(c, title, 16 * dp, 33 * dp, 16, 0xFFFFFFFF, Paint.Align.LEFT, true);
-        button(c, sendBtn, w - 140 * dp, 8 * dp, 124 * dp, 36 * dp, "Send data", 0xFFFFD320, 0xFF0B1220);
-        button(c, clearBtn, w - 280 * dp, 8 * dp, 124 * dp, 36 * dp, "Delete all", 0xFF2A3B55, 0xFFFFFFFF);
+        button(c, sendBtn, w - 128 * dp, 8 * dp, 112 * dp, 36 * dp, "Send data", 0xFFFFD320, 0xFF0B1220);
+        button(c, clearBtn, w - 248 * dp, 8 * dp, 112 * dp, 36 * dp, "Delete all", 0xFF2A3B55, 0xFFFFFFFF);
+        boolean noWeather = weather.isEmpty();
+        button(c, weatherBtn, w - 408 * dp, 8 * dp, 152 * dp, 36 * dp, noWeather ? "Set weather" : weather,
+                noWeather ? 0xFFFF8A1F : 0xFF2A3B55, 0xFFFFFFFF);
         if (frozen != null && !shot) {
             button(c, backBtn, 16 * dp, 62 * dp, 170 * dp, 40 * dp, "Back to camera", 0xFF2EC4F0, 0xFF0B1220);
         } else {
@@ -258,6 +261,7 @@ final class SurveyView extends View {
         float x = e.getX(), y = e.getY();
         if (sendBtn.contains(x, y)) { listener.onSend(); return true; }
         if (clearBtn.contains(x, y)) { listener.onClearAsked(); return true; }
+        if (weatherBtn.contains(x, y)) { listener.onWeather(); return true; }
         if (frozen == null) {
             if (y <= 52 * dp) return true;
             Detection hit = carAt(live, x, y);

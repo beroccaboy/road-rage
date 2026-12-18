@@ -192,6 +192,7 @@ final class SurveyStore {
             w.write("RR Colour Survey records, format " + SurveyRecord.FORMAT + ". One JSON line per labelled car.\n"
                     + "label: what the tester said (SILVER kept apart; labelGame is the game colour it counts as). null = not sure.\n"
                     + "OTHER: a colour that fits none (labelGame null); other is the tester's short name for it.\n"
+                    + "weather: set by the tester for the run (sunny, cloudy, rain, dusk, night, carpark; empty = not set).\n"
                     + "via: right = the tester confirmed the app's read with one tap; pick = chose a colour (missing before 0.5.8).\n"
                     + "app/also/share/score: the app's read. detScore: the detector's own confidence.\n"
                     + "colours: body pixels the classifier sampled, as rrggbb:count, no positions. trail: the read in earlier frames.\n"

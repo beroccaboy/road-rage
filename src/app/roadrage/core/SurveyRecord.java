@@ -27,6 +27,8 @@ public final class SurveyRecord {
     public SurveyLabel label;          // null means "not sure"
     /** The tester's short name for an Other colour (SurveyLabel.cleanName), else empty. */
     public String otherName = "";
+    /** The weather the tester set for the session: sunny, cloudy, rain, dusk, night, carpark, or empty if not set. */
+    public String weather = "";
     /** How the label was given: "right" (the tester confirmed the app's read) or "pick" (chose a colour). */
     public String via = "pick";
     public CarColour app;
@@ -130,6 +132,7 @@ public final class SurveyRecord {
                 .append(",\"labelGame\":").append(label == null || label.game == null ? "null" : "\"" + label.game.name() + "\"");
         if (label == SurveyLabel.OTHER) b.append(",\"other\":\"").append(esc(SurveyLabel.cleanName(otherName))).append('"');
         b.append(",\"via\":\"").append(esc(via)).append('"')
+                .append(",\"weather\":\"").append(esc(weather)).append('"')
                 .append(",\"app\":\"").append(app == null ? "" : app.name()).append('"');
         names(b.append(",\"also\":"), also);
         b.append(",\"share\":").append(f(share)).append(",\"score\":").append(f(score))

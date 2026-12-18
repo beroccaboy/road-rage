@@ -117,7 +117,9 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                     final SurveyStore.LoadResult r = store.load(runId);
                     final int n = store.count();
                     final int[] tally = store.tally();
-                    main.post(new Runnable() { @Override public void run() { view.setSaved(n, tally); } });
+                    main.post(new Runnable() {
+                        @Override public void run() { view.setSaved(n, tally); if (weather.isEmpty()) onWeather(); }
+                    });
                     if (r.notDeleted > 0) toast("Couldn't delete " + r.notDeleted + " old survey file(s). Try Delete all after sending.");
                     if (r.dropped > 0) toast(r.dropped + " saved line(s) couldn't be read and were left out.");
                 } catch (final Exception e) {
@@ -299,6 +301,24 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
     }
 
     /** Other: asks for a short name for the colour, such as "pearl white-blue", then saves it. */
+    private static final String[] WEATHER_KEYS = {"sunny", "cloudy", "rain", "dusk", "night", "carpark"};
+    private static final String[] WEATHER_NAMES = {"Sunny", "Cloudy", "Rain", "Dusk", "Night (street lights)", "Car park, indoors"};
+    /** The weather for this run of the survey, set by the tester; kept with each car. Empty until set. */
+    private volatile String weather = "";
+
+    @Override public void onWeather() {
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("What's the weather?")
+                .setItems(WEATHER_NAMES, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dlg, int i) {
+                        weather = WEATHER_KEYS[i];
+                        view.setWeather(WEATHER_NAMES[i].split(" ")[0]);
+                    }
+                })
+                .show();
+    }
+
     @Override public void onOther(final Frame f, final Detection d) {
         final EditText name = new EditText(this);
         name.setSingleLine(true);
@@ -327,6 +347,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         r.label = label;
         r.otherName = otherName == null ? "" : otherName;
         r.via = via;
+        r.weather = weather;
         r.app = d.colour;
         r.also = d.also;
         r.score = d.score;
