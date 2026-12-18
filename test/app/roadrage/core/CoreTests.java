@@ -36,6 +36,7 @@ public final class CoreTests {
         simpleColours();
         whiteInDullLight();
         panPastBrightWall();
+        hudCard();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -431,5 +432,24 @@ public final class CoreTests {
             shown = t.colour();
         }
         check(changes <= 1, "a steady change of light moves the label at most once, changes=" + changes);
+    }
+
+    /** RR-018: the target card never overlaps the score or garage pills. */
+    static void hudCard() {
+        // Dot's example in dp: score ends at 132, garage starts at 490, screen 700 wide.
+        float[] c = HudLayout.targetCard(132, 490, 350, 330, 12, 3);
+        check(c[0] - c[1] / 2 >= 132 + 12 && c[0] + c[1] / 2 <= 490 - 12, "card clear of both pills at the 330 dp edge, mid=" + c[0] + " w=" + c[1]);
+        // Wide screen: full width, centred on the screen.
+        c = HudLayout.targetCard(132, 900, 520, 330, 12, 3);
+        check(c[1] == 330 && c[0] == 520, "wide screen: full card in the middle");
+        // Sweep widths and lopsided pills: never overlaps, never negative.
+        boolean ok = true;
+        for (float g = 300; g <= 1200; g += 7) for (float sr = 100; sr <= 220; sr += 13) {
+            float mid = (40 + g) / 2f;
+            float[] k = HudLayout.targetCard(sr, g, mid, 330, 12, 3);
+            if (k[1] < 0 || k[1] > 330) ok = false;
+            if (k[1] > 0 && (k[0] - k[1] / 2 < sr + 12 - 1e-3 || k[0] + k[1] / 2 > g - 12 + 1e-3)) ok = false;
+        }
+        check(ok, "card fits between the pills at every width");
     }
 }

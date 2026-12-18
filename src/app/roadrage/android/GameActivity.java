@@ -156,8 +156,8 @@ public final class GameActivity extends Activity implements GameView.State, Game
     }
 
     @Override protected void onDestroy() {
-        super.onDestroy();
         if (backGesture != null) { backGesture.unregister(); backGesture = null; }
+        super.onDestroy();
         dismissCameraDialog();
         sfx.release();
         // The detector is made, used and closed only on the detect thread. This runs after any

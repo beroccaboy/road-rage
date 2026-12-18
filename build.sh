@@ -14,6 +14,7 @@ R8_JAR="${R8_JAR:-$HOME/dl/libs/r8.jar}"
 ABIS="${ABIS:-arm64-v8a}"
 OUT=build
 # The version lives in one place, AndroidManifest.xml.
+MIN_SDK=$(sed -n 's/.*android:minSdkVersion="\([0-9]*\)".*/\1/p' AndroidManifest.xml)
 VERSION=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
 APK="$OUT/RoadRage-$VERSION-debug.apk"
 rm -rf "$OUT" && mkdir -p "$OUT"/{res,gen,classes,dex,libs,apk}
@@ -43,7 +44,7 @@ javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath
 echo "== Dex"
 # D8 from r8.jar, or the d8 tool from the Android SDK build-tools when r8.jar isn't there.
 if [ -f "$R8_JAR" ]; then D8=(java -cp "$R8_JAR" com.android.tools.r8.D8); else D8=(d8); fi
-"${D8[@]}" --release --min-api 24 --lib "$ANDROID_JAR" --output "$OUT/dex" \
+"${D8[@]}" --release --min-api "$MIN_SDK" --lib "$ANDROID_JAR" --output "$OUT/dex" \
   $(find "$OUT/classes" -name '*.class') "$OUT"/libs/*/classes.jar
 
 echo "== Package"

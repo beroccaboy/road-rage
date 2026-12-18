@@ -21,6 +21,7 @@ import app.roadrage.core.Badge;
 import app.roadrage.core.BingoCard;
 import app.roadrage.core.CarColour;
 import app.roadrage.core.Game;
+import app.roadrage.core.HudLayout;
 import app.roadrage.core.Track;
 
 /** Draws the game on top of the camera picture (or the pretend road in demo mode). */
@@ -602,10 +603,10 @@ final class GameView extends View {
         float garageLeft = drawGarage(c, right, top);
         // The target card sits in the room between the score and the garage, narrower on
         // wide-but-short screens such as 16:9 phones so the three never overlap.
-        float gap = 12 * dp;
-        float cardW = Math.min(330 * dp, garageLeft - scoreRight - 2 * gap);
-        float cardMid = cardW < 330 * dp ? (scoreRight + garageLeft) / 2f : midX;
-        drawTargetCard(c, game, target, cardMid, cardW, top, now);
+        // The card is centred on the screen where it fits, and slides toward the roomier
+        // side where it doesn't (RR-018), with room kept for its last-seconds shake.
+        float[] card = HudLayout.targetCard(scoreRight, garageLeft, midX, 330 * dp, 12 * dp, 3 * dp);
+        drawTargetCard(c, game, target, card[0], card[1], top, now);
         drawBingo(c, game.bingo());
         // The badge ribbon and messages share the strip along the bottom, away from the cars.
         if (!drawBadge(c, midX, now)) drawMessage(c, midX, now);
