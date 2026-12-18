@@ -59,6 +59,11 @@ jobs:
           for so in $(unzip -Z1 libs/litert-1.4.0.aar 'jni/*.so'); do
             unzip -p libs/litert-1.4.0.aar "$so" > /tmp/lib.so
             echo "$so needs: $(readelf -dW /tmp/lib.so | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' ')"
+            # The Android API the native code was built for (first 4 bytes of its ELF note).
+            api=$(readelf -n /tmp/lib.so | sed -n 's/.*description data: \([0-9a-f]*\) \([0-9a-f]*\).*/\2\1/p' | head -1)
+            api=$((16#${api:-0}))
+            echo "$so built for API $api"
+            if [ "$api" -gt "$app" ]; then bad=1; fi
           done
           [ "$bad" = 0 ] || { echo "A library needs a newer Android than the app's minSdk"; exit 1; }
 
