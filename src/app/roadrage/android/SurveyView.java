@@ -15,6 +15,7 @@ import java.util.Map;
 
 import app.roadrage.core.CarColour;
 import app.roadrage.core.Detection;
+import app.roadrage.core.SurveyLabel;
 
 /**
  * The survey's screen: the game's colour read over each car, live or on a frozen frame,
@@ -24,12 +25,12 @@ final class SurveyView extends View {
     interface Listener {
         void onFreeze();
         void onUnfreeze();
-        void onLabel(SurveyActivity.Frame f, Detection d, CarColour label);
+        void onLabel(SurveyActivity.Frame f, Detection d, SurveyLabel label);
         void onSend();
         void onClearAsked();
     }
 
-    private static final CarColour[] COLOURS = CarColour.values();
+    private static final SurveyLabel[] COLOURS = SurveyLabel.values();
     private final Listener listener;
     private final float dp;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -40,7 +41,7 @@ final class SurveyView extends View {
     private SurveyActivity.Frame live, frozen;
     private Bitmap frozenBitmap;
     private Detection selected;
-    private final Map<Detection, CarColour> labelled = new HashMap<>();
+    private final Map<Detection, SurveyLabel> labelled = new HashMap<>();
     private int saved;
     private final RectF sendBtn = new RectF(), clearBtn = new RectF(), backBtn = new RectF();
     private final RectF[] swatches = new RectF[COLOURS.length + 1];
@@ -92,7 +93,8 @@ final class SurveyView extends View {
         invalidate();
     }
 
-    void markLabelled(Detection d, CarColour label) {
+    void markLabelled(SurveyActivity.Frame f, Detection d, SurveyLabel label) {
+        if (f != frozen) return; // saved after the tester moved on: nothing to mark on screen
         labelled.put(d, label);
         selected = null;
         invalidate();
@@ -131,7 +133,7 @@ final class SurveyView extends View {
             for (RectF r : swatches) r.setEmpty();
             String hint = frozen == null ? "Tap anywhere to freeze the picture"
                     : frozen.found.isEmpty() ? "No cars found in this picture. Tap Back to camera."
-                    : "Tap a car, then pick its real colour";
+                    : "Tap a car, then pick its real colour. Tap it again to change it.";
             fill.setColor(0xCC0B1220);
             text.setTextSize(18 * dp);
             float tw = text.measureText(hint) + 40 * dp;
@@ -143,7 +145,7 @@ final class SurveyView extends View {
     private void drawCar(Canvas c, Detection d) {
         RectF r = toScreen(d);
         boolean isDone = labelled.containsKey(d);
-        CarColour done = labelled.get(d);
+        SurveyLabel done = labelled.get(d);
         boolean sel = d == selected;
         line.setStrokeWidth((sel ? 5 : 3) * dp);
         line.setColor(sel ? 0xFFFFD320 : isDone ? 0xFF2E9E4A : 0xFFFFFFFF);
@@ -171,18 +173,17 @@ final class SurveyView extends View {
             float x = side + i * (bw + gap);
             swatches[i].set(x, y, x + bw, y + bh);
             if (i < COLOURS.length) {
-                CarColour col = COLOURS[i];
+                SurveyLabel col = COLOURS[i];
                 fill.setColor(col.argb);
                 c.drawRoundRect(swatches[i], 10 * dp, 10 * dp, fill);
                 line.setStrokeWidth(2 * dp);
                 line.setColor(0xFFFFFFFF);
                 c.drawRoundRect(swatches[i], 10 * dp, 10 * dp, line);
-                boolean light = col == CarColour.WHITE || col == CarColour.YELLOW || col == CarColour.ORANGE || col == CarColour.GREY;
-                label(c, col.label, swatches[i].centerX(), swatches[i].centerY() + 6 * dp, 14, light ? 0xFF0B1220 : 0xFFFFFFFF, Paint.Align.CENTER, true);
+                label(c, col.label, swatches[i].centerX(), swatches[i].centerY() + 6 * dp, 13, col.isLight() ? 0xFF0B1220 : 0xFFFFFFFF, Paint.Align.CENTER, true);
             } else {
                 fill.setColor(0xFF2A3B55);
                 c.drawRoundRect(swatches[i], 10 * dp, 10 * dp, fill);
-                label(c, "Not sure", swatches[i].centerX(), swatches[i].centerY() + 6 * dp, 14, 0xFFFFFFFF, Paint.Align.CENTER, true);
+                label(c, "Not sure", swatches[i].centerX(), swatches[i].centerY() + 6 * dp, 13, 0xFFFFFFFF, Paint.Align.CENTER, true);
             }
         }
     }

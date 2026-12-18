@@ -126,7 +126,7 @@ final class CarDetector {
             Box box = new Box(clamp01(b[1]), clamp01(b[0]), clamp01(b[3]), clamp01(b[2]));
             if (box.width() < MIN_SIZE || box.height() < MIN_SIZE) continue;
             ColourClassifier.Result colour = ColourClassifier.classifyBox(argb, width, height, box, light);
-            raw.add(new Detection(box, scr[i] * (0.5f + 0.5f * colour.share), colour.colour, colour.also));
+            raw.add(new Detection(box, scr[i] * (0.5f + 0.5f * colour.share), scr[i], colour.colour, colour.also));
         }
         return suppressOverlaps(raw);
     }

@@ -1,5 +1,9 @@
 package app.roadrage.core;
 
+import java.util.Map;
+
+import java.util.HashMap;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -642,34 +646,85 @@ public final class CoreTests {
 
     /** The colour survey keeps numbers and tiny averaged pictures only. */
     static void surveyRecord() {
-        int w = 640, h = 360;
-        int[] img = new int[w * h];
-        for (int i = 0; i < img.length; i++) img[i] = (i / w) % 2 == 0 ? rgb(200, 0, 0) : rgb(0, 0, 200);
-        int[] t = SurveyRecord.shrink(img, w, h, 0, 0, w, h, SurveyRecord.FRAME_THUMB_WIDTH);
-        check(t[0] == 160 && t[1] == 90, "frame picture is 160 wide, got " + t[0] + "x" + t[1]);
-        int p = t[2];
-        check(((p >> 16) & 0xFF) == 100 && (p & 0xFF) == 100, "shrinking averages pixels, got " + Integer.toHexString(p));
-        int[] car = SurveyRecord.shrink(img, w, h, 100, 100, 400, 300, SurveyRecord.CAR_THUMB_WIDTH);
-        check(car[0] == 64 && car.length == 2 + car[0] * car[1], "car picture is 64 wide");
-        int[] tiny = SurveyRecord.shrink(img, w, h, 10, 10, 30, 20, SurveyRecord.CAR_THUMB_WIDTH);
-        check(tiny[0] == 20 && tiny[1] == 10, "a small car is never enlarged");
-        check(SurveyRecord.shrink(img, w, h, 700, 0, 800, 10, 64)[0] == 0, "a box off the picture gives nothing");
+        // Silver is its own survey label but plays as Grey (RR-024).
+        check(SurveyLabel.SILVER.game == CarColour.GREY && SurveyLabel.values().length == CarColour.values().length + 1, "Silver plays as Grey");
+        for (CarColour c : CarColour.values()) check(SurveyLabel.fromName(c.name()).game == c, "every game colour has its survey label: " + c);
+        check(SurveyLabel.fromName("NOPE") == null && SurveyLabel.fromName(null) == null, "unknown label names give null");
+
+        // Body colours become a count table: order and position are gone, counts stay (RR-023).
+        int a = rgb(200, 0, 0), b = rgb(0, 0, 200), c = rgb(240, 240, 240);
+        int[] h1 = SurveyRecord.histogram(new int[]{a, b, a, c, a}, 5);
+        int[] h2 = SurveyRecord.histogram(new int[]{c, a, a, a, b}, 5);
+        check(Arrays.equals(h1, h2), "pixel order doesn't change the table");
+        check(Arrays.equals(h1, new int[]{b & 0xFFFFFF, 1, a & 0xFFFFFF, 3, c & 0xFFFFFF, 1}), "table is sorted with counts: " + Arrays.toString(h1));
+        check(SurveyRecord.expand(h1).length == 5, "expanding gives every pixel back");
+        int[] body = new int[300];
+        for (int i = 0; i < body.length; i++) body[i] = i % 3 == 0 ? rgb(18, 18, 20) : rgb(205, 208, 212);
+        ColourClassifier.Light sun = new ColourClassifier.Light(0.55f, 0.50f);
+        ColourClassifier.Result direct = ColourClassifier.classify(body, body.length, sun);
+        int[] back = SurveyRecord.expand(SurveyRecord.histogram(body, body.length));
+        ColourClassifier.Result replay = ColourClassifier.classify(back, back.length, sun);
+        check(direct.colour == replay.colour && Math.abs(direct.share - replay.share) < 1e-6f
+                && Arrays.equals(direct.also, replay.also), "the classifier reads the table the same as the pixels");
+
+        check(SurveyRecord.lightKind(new ColourClassifier.Light(0.15f, 0.1f)).equals("dark")
+                && SurveyRecord.lightKind(new ColourClassifier.Light(0.40f, 0.2f)).equals("dull")
+                && SurveyRecord.lightKind(new ColourClassifier.Light(0.60f, 0.2f)).equals("bright")
+                && SurveyRecord.lightKind(sun).equals("sun"), "light kinds");
+
+        // The trail follows the same car back through earlier frames (RR-016).
+        Box now = new Box(0.40f, 0.40f, 0.60f, 0.60f);
+        List<List<Detection>> earlier = new ArrayList<>();
+        earlier.add(Arrays.asList(new Detection(new Box(0.30f, 0.40f, 0.50f, 0.60f), 0.5f, CarColour.WHITE)));
+        earlier.add(new ArrayList<Detection>());
+        earlier.add(Arrays.asList(new Detection(new Box(0.36f, 0.40f, 0.56f, 0.60f), 0.6f, CarColour.GREY, CarColour.WHITE),
+                new Detection(new Box(0.0f, 0.0f, 0.1f, 0.1f), 0.9f, CarColour.RED)));
+        SurveyRecord.Step[] trail = SurveyRecord.trail(new int[]{7, 8, 9}, earlier, 10, now);
+        check(trail.length == 3 && trail[0].df == -1 && trail[0].colour == CarColour.GREY && trail[0].also.length == 1,
+                "newest earlier frame first, same car");
+        check(trail[1].df == -2 && trail[1].colour == null, "a frame where the car wasn't found says so");
+        check(trail[2].df == -3 && trail[2].colour == CarColour.WHITE, "the trail keeps following the moving car");
 
         SurveyRecord r = new SurveyRecord();
-        r.id = 7; r.time = "2026-12-18T19:40:00+1100"; r.frame = "f1"; r.frameWidth = w; r.frameHeight = h;
-        r.label = CarColour.WHITE; r.app = CarColour.GREY; r.also = new CarColour[]{CarColour.WHITE};
-        r.light = new ColourClassifier.Light(0.45f, 0.31f); r.box = new Box(0.1f, 0.2f, 0.3f, 0.4f);
-        r.band = new int[]{rgb(1, 2, 3), rgb(255, 254, 253)}; r.device = "Pixel \"8\""; r.version = "0.5.4";
+        r.session = "ab12cd34"; r.frame = "9f0e1d2c"; r.det = 1; r.seq = 10; r.frameWidth = 640; r.frameHeight = 360;
+        r.label = SurveyLabel.SILVER; r.app = CarColour.GREY; r.also = new CarColour[]{CarColour.WHITE};
+        r.score = 0.6f; r.detScore = 0.8f; r.share = 0.7f;
+        r.light = sun; r.box = new Box(0.1f, 0.2f, 0.3f, 0.4f);
+        r.colours = h1; r.samples = 5; r.trail = trail; r.exposure = "+0.00"; r.whiteBalance = "auto"; r.version = "0.5.5";
         String j = r.toJson();
-        check(j.startsWith("{\"id\":7,") && j.endsWith("\"}"), "record is one JSON object: " + j);
-        check(j.contains("\"label\":\"WHITE\"") && j.contains("\"app\":\"GREY\"") && j.contains("\"also\":[\"WHITE\"]"), "record has label, read and alternates");
-        check(j.contains("\"band\":\"010203,fffefd\""), "body pixels kept as hex numbers");
-        check(j.contains("Pixel \\\"8\\\""), "quotes are escaped");
-        check(!j.contains("\n"), "one line per record");
+        check(j.startsWith("{\"key\":\"ab12cd34/9f0e1d2c/1\",\"format\":2,") && j.endsWith("\"}"), "record is one JSON object: " + j);
+        check(j.contains("\"label\":\"SILVER\"") && j.contains("\"labelGame\":\"GREY\"") && j.contains("\"app\":\"GREY\"")
+                && j.contains("\"also\":[\"WHITE\"]") && j.contains("\"detScore\":0.8000") && j.contains("\"lightKind\":\"sun\""),
+                "record has label, game label, read, raw detector score and light kind");
+        check(j.contains("\"colours\":\"0000c8:1,c80000:3,f0f0f0:1\"") && j.contains("\"samples\":5"), "colours kept as counts");
+        check(j.contains("{\"df\":-2,\"c\":null,\"also\":[],\"score\":0.0000}"), "trail written");
+        check(j.contains("\"classifier\":\"" + ColourClassifier.VERSION + "\""), "classifier version written");
+        check(!j.contains("time") && !j.contains("device") && !j.contains("band") && !j.contains("\n"), "no clock, device or pixel grid; one line");
+        check("ab12cd34/9f0e1d2c/1".equals(SurveyRecord.keyOf(j)), "a good line gives its key");
+        check(SurveyRecord.keyOf(j.substring(0, j.length() - 10)) == null, "a line cut short is refused");
+        check("SILVER".equals(SurveyRecord.labelOf(j)), "label read back");
         r.label = null;
-        check(r.toJson().contains("\"label\":null"), "not sure is kept as null");
-    }
+        check(r.toJson().contains("\"label\":null,\"labelGame\":null") && SurveyRecord.labelOf(r.toJson()) == null, "not sure is kept as null");
 
+        // Records saved by 0.5.4 are upgraded: no time or device, pixels as counts, fresh frame ids.
+        String old1 = "{\"id\":1,\"time\":\"2026-12-18T19:40:00+1100\",\"frame\":\"f20261218-194000-123\",\"frameW\":640,\"frameH\":360,"
+                + "\"label\":\"WHITE\",\"app\":\"GREY\",\"also\":[\"WHITE\"],\"share\":0.5000,\"score\":0.6000,\"level\":0.5500,"
+                + "\"contrast\":0.5000,\"whiteCut\":0.9000,\"sunny\":true,\"box\":[0.1000,0.2000,0.3000,0.4000],"
+                + "\"device\":\"Some Phone\",\"version\":\"0.5.4\",\"band\":\"c80000,0000c8,c80000\"}";
+        String old2 = old1.replace("\"id\":1,", "\"id\":2,").replace("\"label\":\"WHITE\"", "\"label\":null").replace("\"also\":[\"WHITE\"]", "\"also\":[]");
+        Map<String, String> ids = new HashMap<>();
+        Map<String, Integer> cars = new HashMap<>();
+        SurveyRecord u1 = SurveyRecord.fromLegacy(old1, "ab12cd34", ids, cars);
+        SurveyRecord u2 = SurveyRecord.fromLegacy(old2, "ab12cd34", ids, cars);
+        check(u1 != null && u2 != null && u1.label == SurveyLabel.WHITE && u2.label == null, "0.5.4 records read");
+        check(u1.frame.equals(u2.frame) && u1.det == 0 && u2.det == 1, "cars in one old frame share a new frame id");
+        check(u1.also.length == 1 && u1.also[0] == CarColour.WHITE && u2.also.length == 0 && u1.light.sunny, "old read and light kept");
+        check(Arrays.equals(u1.colours, new int[]{0x0000c8, 1, 0xc80000, 2}) && u1.samples == 3, "old pixels become counts");
+        String uj = u1.toJson();
+        check(SurveyRecord.keyOf(uj) != null && !uj.contains("2026-12-18") && !uj.contains("Some Phone") && !uj.contains("f20261218")
+                && uj.contains("\"from\":\"0.5.4\""), "upgraded line has no time, device or old frame name: " + uj);
+        check(SurveyRecord.fromLegacy(old1.substring(0, 120), "x", ids, cars) == null, "a cut-short old line is dropped");
+    }
     static int[] scene(int w, int h, int skyDiv, Box box, int[] paint) {
         int[] img = new int[w * h];
         for (int y = 0; y < h; y++)

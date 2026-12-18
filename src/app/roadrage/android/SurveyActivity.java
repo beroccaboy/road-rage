@@ -21,19 +21,26 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.io.File;
+import java.security.SecureRandom;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import app.roadrage.core.Box;
 import app.roadrage.core.CarColour;
 import app.roadrage.core.ColourClassifier;
 import app.roadrage.core.Detection;
+import app.roadrage.core.SurveyLabel;
 import app.roadrage.core.SurveyRecord;
 
 /**
  * Colour survey (a separate test app, not the kids' game): shows what the game's camera and
  * colour reader see, lets the tester freeze a frame, tap a car and say its real colour, and
- * keeps the result with shrunken pictures. Nothing leaves the phone until the tester presses Send.
+ * keeps the numbers. No pictures are saved: the frozen frame lives in memory only and the window
+ * is kept out of screenshots (RR-023). Nothing leaves the phone until the tester presses Send.
  */
 public final class SurveyActivity extends Activity implements SurveyView.Listener {
     private static final String TAG = "RoadRageSurvey";
@@ -48,8 +55,17 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
     private HandlerThread detectThread;
     private Handler detectHandler;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private volatile boolean busy, resumed, frozen;
+    private volatile boolean busy, resumed, frozen, stalled;
     private volatile int session;
+    /** Saving and zipping run here, off the main thread (RR-025). */
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final SecureRandom random = new SecureRandom();
+    /** A random name for this run of the survey: no clock time goes into the records. */
+    private final String runId = hex(4);
+    private int seq, failures;
+    private static final int MAX_FAILURES = 3;
+    /** The cars found in the last few frames, for the trail of earlier reads (RR-016). Detect thread only. */
+    private final ArrayDeque<Frame> recent = new ArrayDeque<>();
 
     /** The latest frame and what was found in it, copied so a freeze keeps exactly what was shown. */
     static final class Frame {
@@ -58,11 +74,15 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         ColourClassifier.Light light;
         List<Detection> found;
         String id;
+        int seq;
+        int[] earlierSeqs;
+        List<List<Detection>> earlier;
     }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         Ui.hideSystemBars(this);
         store = new SurveyStore(this);
         FrameLayout root = new FrameLayout(this);
@@ -70,12 +90,23 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         textureView = new TextureView(this);
         root.addView(textureView, new FrameLayout.LayoutParams(-1, -1));
         view = new SurveyView(this, this);
-        view.setSaved(store.count());
         root.addView(view, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
         detectThread = new HandlerThread("survey-detect");
         detectThread.start();
         detectHandler = new Handler(detectThread.getLooper());
+        io.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    store.load(runId);
+                    final int n = store.count();
+                    main.post(new Runnable() { @Override public void run() { view.setSaved(n); } });
+                } catch (Exception e) {
+                    Log.e(TAG, "Couldn't read saved records", e);
+                    toast("Couldn't read the saved cars.");
+                }
+            }
+        });
     }
 
     @Override protected void onResume() {
@@ -100,6 +131,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
             @Override public void run() { if (detector != null) { detector.close(); detector = null; } }
         });
         detectThread.quitSafely();
+        io.shutdown();
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
@@ -130,7 +162,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         camera = cam;
         cam.open(texture, getWindowManager().getDefaultDisplay().getRotation(), new CameraSource.FrameListener() {
             @Override public void onFrame(final byte[] nv21, final int width, final int height, final int rotation, final Runnable done) {
-                if (busy || frozen || s != session) { done.run(); return; }
+                if (busy || frozen || stalled || s != session) { done.run(); return; }
                 busy = true;
                 detectHandler.post(new Runnable() {
                     @Override public void run() {
@@ -151,12 +183,24 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                             f.height = converter.outHeight;
                             f.light = ColourClassifier.light(f.argb, f.width, f.height);
                             f.found = new ArrayList<>(found);
+                            f.seq = ++seq;
+                            f.earlierSeqs = new int[recent.size()];
+                            f.earlier = new ArrayList<>();
+                            int k = 0;
+                            for (Frame e : recent) { f.earlierSeqs[k++] = e.seq; f.earlier.add(e.found); }
+                            Frame kept = new Frame();
+                            kept.seq = f.seq;
+                            kept.found = f.found;
+                            recent.addLast(kept);
+                            while (recent.size() > SurveyRecord.TRAIL_FRAMES) recent.removeFirst();
+                            failures = 0;
                             main.post(new Runnable() {
                                 @Override public void run() { if (!frozen && s == session) view.setLive(f); }
                             });
                         } catch (Throwable t) {
                             Log.e(TAG, "Detection failed", t);
                             if (detector != null) { try { detector.close(); } catch (Throwable ignored) { } detector = null; }
+                            if (++failures >= MAX_FAILURES) { stalled = true; main.post(new Runnable() { @Override public void run() { askRetry(); } }); }
                         } finally {
                             busy = false;
                         }
@@ -201,7 +245,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         Frame f = view.live();
         if (f == null) return;
         frozen = true;
-        f.id = store.nextFrameId();
+        f.id = hex(4);
         view.freeze(f);
     }
 
@@ -210,60 +254,122 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         view.unfreeze();
     }
 
-    @Override public void onLabel(Frame f, Detection d, CarColour label) {
-        SurveyRecord r = new SurveyRecord();
+    @Override public void onLabel(final Frame f, final Detection d, final SurveyLabel label) {
+        final SurveyRecord r = new SurveyRecord();
+        r.session = runId;
         r.frame = f.id;
+        r.det = f.found.indexOf(d);
+        r.seq = f.seq;
         r.frameWidth = f.width;
         r.frameHeight = f.height;
         r.label = label;
         r.app = d.colour;
         r.also = d.also;
         r.score = d.score;
+        r.detScore = d.detScore;
         r.light = f.light;
         r.box = d.box.copy();
         ColourClassifier.Result read = ColourClassifier.classifyBox(f.argb, f.width, f.height, d.box, f.light);
         r.share = read.share;
-        r.band = ColourClassifier.bodySample(f.argb, f.width, f.height, d.box);
-        r.device = Build.MANUFACTURER + " " + Build.MODEL;
+        int[] body = ColourClassifier.bodySample(f.argb, f.width, f.height, d.box);
+        r.colours = SurveyRecord.histogram(body, body.length);
+        r.samples = body.length;
+        r.trail = SurveyRecord.trail(f.earlierSeqs, f.earlier, f.seq, d.box);
+        if (camera != null) { r.exposure = camera.exposure(); r.whiteBalance = camera.whiteBalance(); }
         r.version = versionName();
-        try {
-            store.save(r, f);
-            view.setSaved(store.count());
-            view.markLabelled(d, label);
-        } catch (Exception e) {
-            Log.e(TAG, "Save failed", e);
-            Toast.makeText(this, "Couldn't save that one.", Toast.LENGTH_SHORT).show();
-        }
+        io.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    store.save(r);
+                    final int n = store.count();
+                    main.post(new Runnable() {
+                        @Override public void run() { view.setSaved(n); view.markLabelled(f, d, label); }
+                    });
+                } catch (Exception e) {
+                    Log.e(TAG, "Save failed", e);
+                    toast("Couldn't save that one. Try again.");
+                }
+            }
+        });
     }
 
     @Override public void onSend() {
-        if (store.count() == 0) {
-            Toast.makeText(this, "Nothing saved yet. Freeze a picture and label a car first.", Toast.LENGTH_LONG).show();
-            return;
-        }
-        try {
-            File zip = store.zip();
-            Uri uri = SurveyFiles.uriFor(this, zip);
-            Intent send = new Intent(Intent.ACTION_SEND)
-                    .setType("application/zip")
-                    .putExtra(Intent.EXTRA_STREAM, uri)
-                    .putExtra(Intent.EXTRA_SUBJECT, zip.getName())
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(send, "Send the survey data"));
-        } catch (Exception e) {
-            Log.e(TAG, "Zip failed", e);
-            Toast.makeText(this, "Couldn't pack the data.", Toast.LENGTH_LONG).show();
-        }
+        io.execute(new Runnable() {
+            @Override public void run() {
+                final int n = store.count();
+                final String summary = store.summary();
+                main.post(new Runnable() {
+                    @Override public void run() {
+                        if (n == 0) { toast("Nothing saved yet. Freeze a picture and label a car first."); return; }
+                        new AlertDialog.Builder(SurveyActivity.this)
+                                .setTitle("Send the survey?")
+                                .setMessage(summary + ".\n\nThe file holds numbers only: your labels, what the app read, the light and colour counts. "
+                                        + "No pictures. Whoever you send it to keeps a copy.")
+                                .setPositiveButton("Send", new DialogInterface.OnClickListener() {
+                                    @Override public void onClick(DialogInterface dlg, int w) { share(); }
+                                })
+                                .setNegativeButton("Not now", null)
+                                .show();
+                    }
+                });
+            }
+        });
+    }
+
+    private void share() {
+        io.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    final File zip = store.zip();
+                    main.post(new Runnable() {
+                        @Override public void run() {
+                            Uri uri = SurveyFiles.uriFor(SurveyActivity.this, zip);
+                            Intent send = new Intent(Intent.ACTION_SEND)
+                                    .setType("application/zip")
+                                    .putExtra(Intent.EXTRA_STREAM, uri)
+                                    .putExtra(Intent.EXTRA_SUBJECT, zip.getName())
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            startActivity(Intent.createChooser(send, "Send the survey data"));
+                        }
+                    });
+                } catch (Exception e) {
+                    Log.e(TAG, "Zip failed", e);
+                    toast("Couldn't pack the data.");
+                }
+            }
+        });
+    }
+
+    /** After a few failures in a row the car finder stops and asks, rather than failing quietly (RR-015). */
+    private void askRetry() {
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("The car finder stopped working")
+                .setMessage("Try again, or close the survey. Your saved cars are kept.")
+                .setCancelable(false)
+                .setPositiveButton("Try again", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        detectHandler.post(new Runnable() { @Override public void run() { failures = 0; stalled = false; } });
+                    }
+                })
+                .setNegativeButton("Close", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { finish(); }
+                })
+                .show();
     }
 
     @Override public void onClearAsked() {
         new AlertDialog.Builder(this)
-                .setTitle("Delete all " + store.count() + " saved cars?")
+                .setTitle("Delete all saved cars?")
                 .setMessage("Only do this after you've sent them.")
                 .setPositiveButton("Delete", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
-                        store.clear();
-                        view.setSaved(0);
+                        io.execute(new Runnable() {
+                            @Override public void run() {
+                                store.clear();
+                                main.post(new Runnable() { @Override public void run() { view.setSaved(0); } });
+                            }
+                        });
                     }
                 })
                 .setNegativeButton("Keep", null)
@@ -272,6 +378,18 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
 
     @Override public void onBackPressed() {
         if (frozen) onUnfreeze(); else super.onBackPressed();
+    }
+
+    private void toast(final String msg) {
+        main.post(new Runnable() { @Override public void run() { Toast.makeText(SurveyActivity.this, msg, Toast.LENGTH_LONG).show(); } });
+    }
+
+    private String hex(int bytes) {
+        byte[] b = new byte[bytes];
+        random.nextBytes(b);
+        StringBuilder s = new StringBuilder();
+        for (byte x : b) s.append(String.format(Locale.ROOT, "%02x", x & 0xFF));
+        return s.toString();
     }
 
     private String versionName() {

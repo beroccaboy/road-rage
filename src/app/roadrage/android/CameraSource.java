@@ -31,6 +31,12 @@ final class CameraSource {
     int previewHeight() { return previewHeight; }
     int rotation() { return rotation; }
 
+    private volatile String exposure = "", whiteBalance = "";
+    /** The exposure compensation set on the camera, in EV (a setting, not a measurement), or "". */
+    String exposure() { return exposure; }
+    /** The camera's white-balance mode, such as "auto", or "". */
+    String whiteBalance() { return whiteBalance; }
+
     interface OpenCallback { void onOpened(boolean ok); }
 
     void open(final SurfaceTexture texture, final int displayRotation, final FrameListener listener, final OpenCallback callback) {
@@ -74,6 +80,12 @@ final class CameraSource {
                 p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO);
             }
             camera.setParameters(p);
+            try {
+                Camera.Parameters now = camera.getParameters();
+                exposure = String.format(java.util.Locale.ROOT, "%+.2f", now.getExposureCompensation() * now.getExposureCompensationStep());
+                String wb = now.getWhiteBalance();
+                whiteBalance = wb == null ? "" : wb;
+            } catch (RuntimeException ignored) { }
             previewWidth = best.width;
             previewHeight = best.height;
 
