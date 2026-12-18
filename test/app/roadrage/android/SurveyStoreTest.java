@@ -30,6 +30,8 @@ public final class SurveyStoreTest {
         failedWrites();
         relaunchAndRelabel();
         clearReportsWhatsLeft();
+        cleanupEvenIfReadFails();
+        unlistableFolder();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -162,5 +164,38 @@ public final class SurveyStoreTest {
         check(!s.clear(), "clear says so when something couldn't be deleted");
         new File(stuck, "inside").delete();
         check(s.clear() && s.count() == 0 && !new File(d[0], "survey/records.jsonl").exists(), "clear reports success only when it's all gone");
+    }
+
+    static void cleanupEvenIfReadFails() throws Exception {
+        File[] d = fresh("cleanfirst");
+        new File(d[0], "survey/records.jsonl").mkdirs(); // the records can't be read
+        write(new File(d[0], "survey/car-0001.png"), "png");
+        File outbox = new File(d[1], "survey-out");
+        write(new File(outbox, "RoadRage-survey-1cars.zip"), "zip");
+        SurveyStore s = new SurveyStore(d[0], d[1]);
+        boolean threw = false;
+        try { s.load("x"); } catch (IOException e) { threw = true; }
+        check(threw && !s.isLoaded(), "unreadable records still stop the store");
+        check(!new File(d[0], "survey/car-0001.png").exists(), "old pictures go even when the records can't be read");
+        String[] left = outbox.list();
+        check(left == null || left.length == 0, "the old outbox zip goes too");
+    }
+
+    static void unlistableFolder() throws Exception {
+        File[] d = fresh("nolist");
+        SurveyStore s = new SurveyStore(d[0], d[1]);
+        s.failListing = true;
+        boolean threw = false;
+        try { s.load("x"); } catch (IOException e) { threw = true; }
+        check(threw && !s.isLoaded(), "a folder that can't be listed is an error, not empty");
+        s.failListing = false;
+        s.load("x");
+        s.save(car("f1", 0, SurveyLabel.WHITE));
+        s.failListing = true;
+        check(!s.clear(), "clear says so when it can't look in a folder");
+        boolean refused = false;
+        try { s.zip(); } catch (IOException e) { refused = true; }
+        check(refused, "no zip when the outbox can't be checked");
+        s.failListing = false;
     }
 }

@@ -55,7 +55,9 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
     private HandlerThread detectThread;
     private Handler detectHandler;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private volatile boolean busy, resumed, frozen, stalled;
+    private volatile boolean busy, resumed, frozen;
+    /** The generation whose car finder failed; frames stop only while that generation is current (RR-027). */
+    private volatile int stalledGeneration = -1;
     private volatile int session;
     /**
      * Which stretch of unbroken camera this is. It moves on at every pause, resume and unfreeze,
@@ -114,6 +116,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                     final int n = store.count();
                     main.post(new Runnable() { @Override public void run() { view.setSaved(n); } });
                     if (r.notDeleted > 0) toast("Couldn't delete " + r.notDeleted + " old survey file(s). Try Delete all after sending.");
+                    if (r.dropped > 0) toast(r.dropped + " saved line(s) couldn't be read and were left out.");
                 } catch (final Exception e) {
                     Log.e(TAG, "Couldn't read saved records", e);
                     main.post(new Runnable() {
@@ -143,7 +146,6 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         resumed = true;
         session++;
         generation++;
-        stalled = false;
         if (hasCamera()) startCamera();
         else if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_REQUEST);
     }
@@ -194,7 +196,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
         camera = cam;
         cam.open(texture, getWindowManager().getDefaultDisplay().getRotation(), new CameraSource.FrameListener() {
             @Override public void onFrame(final byte[] nv21, final int width, final int height, final int rotation, final Runnable done) {
-                if (busy || frozen || stalled || s != session) { done.run(); return; }
+                if (busy || frozen || stalledGeneration == generation || s != session) { done.run(); return; }
                 busy = true;
                 final int g = generation;
                 detectHandler.post(new Runnable() {
@@ -236,7 +238,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                             Log.e(TAG, "Detection failed", t);
                             if (detector != null) { try { detector.close(); } catch (Throwable ignored) { } detector = null; }
                             if (s == session && g == generation && g == historyGeneration && ++failures >= MAX_FAILURES) {
-                                stalled = true;
+                                stalledGeneration = g;
                                 main.post(new Runnable() { @Override public void run() { askRetry(g); } });
                             }
                         } finally {
@@ -392,7 +394,6 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                     @Override public void onClick(DialogInterface d, int w) {
                         retryDialog = null;
                         generation++; // a fresh start: failure count and trail begin again
-                        stalled = false;
                     }
                 })
                 .setNegativeButton("Close", new DialogInterface.OnClickListener() {

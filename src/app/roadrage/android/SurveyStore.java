@@ -33,7 +33,7 @@ final class SurveyStore {
     private Map<String, String> lines = new LinkedHashMap<>();
     private boolean loaded;
     /** For tests: make the next write fail before or after the swap. */
-    boolean failBeforeSwap, failAfterSwap;
+    boolean failBeforeSwap, failAfterSwap, failListing;
 
     SurveyStore(File filesDir, File cacheDir) {
         dir = new File(filesDir, "survey");
@@ -55,6 +55,10 @@ final class SurveyStore {
     synchronized LoadResult load(String session) throws IOException {
         loaded = false;
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Couldn't make the survey folder");
+        // Clean up first, so old pictures go even if the records can't be read (CP14 review).
+        int notDeleted = 0;
+        for (File f : list(dir)) if (!f.getName().equals(records.getName()) && !delete(f)) notDeleted++;
+        notDeleted += emptyOutbox();
         Map<String, String> read = new LinkedHashMap<>();
         int upgraded = 0, dropped = 0;
         if (records.exists()) {
@@ -75,10 +79,6 @@ final class SurveyStore {
             }
         }
         if (upgraded > 0 || dropped > 0) write(read);
-        int notDeleted = 0;
-        File[] files = dir.listFiles();
-        if (files != null) for (File f : files) if (!f.getName().equals(records.getName()) && !delete(f)) notDeleted++;
-        notDeleted += emptyOutbox();
         lines = read;
         loaded = true;
         return new LoadResult(upgraded, dropped, notDeleted);
@@ -195,19 +195,32 @@ final class SurveyStore {
     /** Deletes every saved car and the outbox. True only if all of it is gone. */
     synchronized boolean clear() {
         boolean ok = true;
-        File[] files = dir.listFiles();
-        if (files != null) for (File f : files) ok &= delete(f);
-        ok &= emptyOutbox() == 0;
+        try {
+            for (File f : list(dir)) ok &= delete(f);
+            ok &= emptyOutbox() == 0;
+        } catch (IOException e) {
+            ok = false;
+        }
         reconcile();
         return ok && lines.isEmpty() && !records.exists();
     }
 
     /** Deletes everything in the outbox; returns how many things couldn't be deleted. */
-    private int emptyOutbox() {
+    private int emptyOutbox() throws IOException {
         int failed = 0;
-        File[] old = cache.listFiles();
-        if (old != null) for (File o : old) if (!delete(o)) failed++;
+        for (File o : list(cache)) if (!delete(o)) failed++;
         return failed;
+    }
+
+    /**
+     * Lists a folder. A folder that doesn't exist is empty; one that exists but can't be listed
+     * is an error, never taken as empty (CP14 review).
+     */
+    File[] list(File d) throws IOException {
+        if (!d.exists()) return new File[0];
+        File[] files = failListing ? null : d.listFiles();
+        if (files == null) throw new IOException("Couldn't look in " + d.getName());
+        return files;
     }
 
     private static boolean delete(File f) {
