@@ -21,6 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The same debug key every run, so each new test APK installs over the last one and
+      # keeps progress. It lives only in GitHub's build cache, never in the repo.
+      - uses: actions/cache@v4
+        with:
+          path: keystore/debug.jks
+          key: road-rage-debug-keystore-v1
+
       - name: Android tools from the build machine's SDK
         run: |
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
@@ -70,7 +77,7 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
-          mkdir pub && cp build/RoadRage-*-debug.apk pub/ && cd pub
+          mkdir pub && cp build/RoadRage-*-debug.apk pub/ && cp build/RoadRage-*-debug.apk pub/RoadRage-latest.apk && cd pub
           sha256sum *.apk > SHA256SUMS
           echo "Built from ${GITHUB_SHA} by run ${GITHUB_RUN_ID}" > BUILD.txt
           git init -q -b builds
