@@ -2,3 +2,4 @@ build/
 keystore/
 libs/*.aar
 assets/vehicle_detector.tflite
+__pycache__/
