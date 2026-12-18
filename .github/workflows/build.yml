@@ -14,6 +14,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # only to refresh the debug APK on the builds branch
     env:
       BUNDLETOOL_VERSION: "1.18.3"
     steps:
@@ -59,3 +61,18 @@ jobs:
             build/RoadRage-*-debug.apk
             build/RoadRage-*.aab
           retention-days: 14
+
+      # Keeps the latest debug APK (never a release or the upload key) on a one-commit
+      # "builds" branch, so it can be fetched with plain git, e.g. for phone tests and reviews.
+      - name: Debug APK to the builds branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir pub && cp build/RoadRage-*-debug.apk pub/ && cd pub
+          sha256sum *.apk > SHA256SUMS
+          echo "Built from ${GITHUB_SHA} by run ${GITHUB_RUN_ID}" > BUILD.txt
+          git init -q -b builds
+          git add .
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -qm "Debug APK from ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" builds
