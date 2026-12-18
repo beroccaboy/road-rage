@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The colour survey: a separate test app (its own package, installs beside the game) that shows what
+  the game's camera and colour reader see and keeps labelled examples. Never published to a store.
+  The version is copied from AndroidManifest.xml by build.sh.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.roadrage.survey"
+    android:versionCode="VERSION_CODE"
+    android:versionName="VERSION_NAME">
+
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+
+    <!-- Camera only. No internet permission: data leaves the phone only through the share sheet. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
+    <application
+        android:label="RR Colour Survey"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:extractNativeLibs="true"
+        android:theme="@style/RoadRage">
+        <activity
+            android:name="app.roadrage.android.SurveyActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:screenOrientation="landscape">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <provider
+            android:name="app.roadrage.android.SurveyFiles"
+            android:authorities="app.roadrage.survey.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

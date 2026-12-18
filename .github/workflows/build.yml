@@ -95,6 +95,7 @@ jobs:
           name: road-rage-${{ github.sha }}
           path: |
             build/RoadRage-*-debug.apk
+            build/RoadRageSurvey-*-debug.apk
             build/RoadRage-*.aab
           retention-days: 14
 
@@ -105,7 +106,8 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
-          mkdir pub && cp build/RoadRage-*-debug.apk pub/ && cp build/RoadRage-*-debug.apk pub/RoadRage-latest.apk && cd pub
+          mkdir pub && cp build/RoadRage-*-debug.apk pub/ && cp build/RoadRage-*-debug.apk pub/RoadRage-latest.apk
+          cp build/RoadRageSurvey-*-debug.apk pub/ && cp build/RoadRageSurvey-*-debug.apk pub/RoadRageSurvey-latest.apk && cd pub
           sha256sum *.apk > SHA256SUMS
           echo "Built from ${GITHUB_SHA} by run ${GITHUB_RUN_ID}" > BUILD.txt
           git init -q -b builds

@@ -307,6 +307,12 @@ public final class ColourClassifier {
     }
 
     /** The body pixels of a box: its middle band, on a grid about 24 by 16. Null if the box is empty. */
+    /** The body pixels the classifier reads for a box, or an empty array: for the colour survey. */
+    public static int[] bodySample(int[] image, int width, int height, Box box) {
+        int[] s = sampleBox(image, width, height, box);
+        return s == null ? new int[0] : s;
+    }
+
     static int[] sampleBox(int[] image, int width, int height, Box box) {
         int x0 = clamp((int) ((box.left + box.width() * 0.20f) * width), 0, width - 1);
         int x1 = clamp((int) ((box.right - box.width() * 0.20f) * width), 0, width - 1);

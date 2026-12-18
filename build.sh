@@ -16,7 +16,9 @@ OUT=build
 # The version lives in one place, AndroidManifest.xml.
 MIN_SDK=$(sed -n 's/.*android:minSdkVersion="\([0-9]*\)".*/\1/p' AndroidManifest.xml)
 VERSION=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml)
+VERSION_CODE=$(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' AndroidManifest.xml)
 APK="$OUT/RoadRage-$VERSION-debug.apk"
+SURVEY_APK="$OUT/RoadRageSurvey-$VERSION-debug.apk"
 rm -rf "$OUT" && mkdir -p "$OUT"/{res,gen,classes,dex,libs,apk}
 
 echo "== Core tests"
@@ -34,8 +36,18 @@ CP=$(ls "$OUT"/libs/*/classes.jar | tr '\n' ':')
 
 echo "== Resources"
 aapt2 compile --dir res -o "$OUT/res/res.zip"
-aapt2 link -I "$ANDROID_JAR" --manifest AndroidManifest.xml --java "$OUT/gen" \
+aapt2 link -I "$ANDROID_JAR" --manifest AndroidManifest.xml --java "$OUT/gen" --emit-ids "$OUT/ids.txt" \
   -A assets -o "$OUT/apk/base.apk" "$OUT/res/res.zip"
+# The colour survey is a separate test app built from the same code and resources. Its resource
+# ids are pinned to the game's, so the one compiled R class serves both (checked below).
+mkdir -p "$OUT/survey/gen"
+sed -e "s/VERSION_CODE/$VERSION_CODE/" -e "s/VERSION_NAME/$VERSION/" AndroidManifest-survey.xml > "$OUT/survey/AndroidManifest.xml"
+sed 's/^app\.roadrage:/app.roadrage.survey:/' "$OUT/ids.txt" > "$OUT/survey/ids.txt"
+aapt2 link -I "$ANDROID_JAR" --manifest "$OUT/survey/AndroidManifest.xml" --java "$OUT/survey/gen" \
+  --custom-package app.roadrage --stable-ids "$OUT/survey/ids.txt" \
+  -A assets -o "$OUT/apk/survey-base.apk" "$OUT/res/res.zip"
+cmp -s "$OUT/gen/app/roadrage/R.java" "$OUT/survey/gen/app/roadrage/R.java" \
+  || { echo "Survey resource ids differ from the game's"; exit 1; }
 
 echo "== Compile"
 javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath "$ANDROID_JAR" -classpath "$CP" \
@@ -48,24 +60,30 @@ if [ -f "$R8_JAR" ]; then D8=(java -cp "$R8_JAR" com.android.tools.r8.D8); else 
   $(find "$OUT/classes" -name '*.class') "$OUT"/libs/*/classes.jar
 
 echo "== Package"
-cp "$OUT/apk/base.apk" "$OUT/apk/unsigned.apk"
-(cd "$OUT/dex" && zip -q -X "../apk/unsigned.apk" classes*.dex)
 mkdir -p "$OUT/native/lib"
 for abi in $ABIS; do
   mkdir -p "$OUT/native/lib/$abi"
   cp "$OUT"/libs/litert-1.4.0/jni/$abi/*.so "$OUT/native/lib/$abi/"
 done
-(cd "$OUT/native" && zip -q -X -r "../apk/unsigned.apk" lib)
-# -P 16 lines native libraries up on 16 KB pages; older zipalign (before build-tools 35) lacks it.
-if zipalign 2>&1 | grep -q -- '-P'; then PAGE=(-P 16); else PAGE=(); fi
-zipalign -f "${PAGE[@]}" -p 4 "$OUT/apk/unsigned.apk" "$OUT/apk/aligned.apk"
 # A throwaway debug key, made on first build and never shared. A release build needs a new, private key.
 if [ ! -f keystore/debug.jks ]; then
   mkdir -p keystore
   keytool -genkeypair -keystore keystore/debug.jks -storepass android -keypass android -alias roadrage \
     -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Road Rage debug" >/dev/null
 fi
-apksigner sign --ks keystore/debug.jks --ks-pass pass:android --key-pass pass:android \
-  --out "$APK" "$OUT/apk/aligned.apk"
-apksigner verify "$APK"
+# -P 16 lines native libraries up on 16 KB pages; older zipalign (before build-tools 35) lacks it.
+if zipalign 2>&1 | grep -q -- '-P'; then PAGE=(-P 16); else PAGE=(); fi
+pack() { # base.apk out.apk
+  local name; name=$(basename "$2" .apk)
+  cp "$1" "$OUT/apk/$name-unsigned.apk"
+  (cd "$OUT/dex" && zip -q -X "../apk/$name-unsigned.apk" classes*.dex)
+  (cd "$OUT/native" && zip -q -X -r "../apk/$name-unsigned.apk" lib)
+  zipalign -f "${PAGE[@]}" -p 4 "$OUT/apk/$name-unsigned.apk" "$OUT/apk/$name-aligned.apk"
+  apksigner sign --ks keystore/debug.jks --ks-pass pass:android --key-pass pass:android \
+    --out "$2" "$OUT/apk/$name-aligned.apk"
+  apksigner verify "$2"
+}
+pack "$OUT/apk/base.apk" "$APK"
+pack "$OUT/apk/survey-base.apk" "$SURVEY_APK"
+echo "Built $SURVEY_APK"
 echo "Built $APK"

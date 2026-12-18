@@ -43,6 +43,7 @@ public final class CoreTests {
         whiteCutSmooth();
         mixedVotesAndFading();
         brightSkyOvercast();
+        surveyRecord();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -637,6 +638,36 @@ public final class CoreTests {
         int[] dark = scene(w, h, 3, box, new int[]{rgb(62, 66, 69), rgb(57, 60, 63), rgb(78, 84, 87), rgb(50, 52, 55)});
         ColourClassifier.Result d = ColourClassifier.classifyBox(dark, w, h, box, ColourClassifier.light(dark, w, h));
         check(d.colour != CarColour.WHITE && !d.couldAlsoBe(CarColour.WHITE), "dark grey car is never White, got " + d.colour + alsoText(d));
+    }
+
+    /** The colour survey keeps numbers and tiny averaged pictures only. */
+    static void surveyRecord() {
+        int w = 640, h = 360;
+        int[] img = new int[w * h];
+        for (int i = 0; i < img.length; i++) img[i] = (i / w) % 2 == 0 ? rgb(200, 0, 0) : rgb(0, 0, 200);
+        int[] t = SurveyRecord.shrink(img, w, h, 0, 0, w, h, SurveyRecord.FRAME_THUMB_WIDTH);
+        check(t[0] == 160 && t[1] == 90, "frame picture is 160 wide, got " + t[0] + "x" + t[1]);
+        int p = t[2];
+        check(((p >> 16) & 0xFF) == 100 && (p & 0xFF) == 100, "shrinking averages pixels, got " + Integer.toHexString(p));
+        int[] car = SurveyRecord.shrink(img, w, h, 100, 100, 400, 300, SurveyRecord.CAR_THUMB_WIDTH);
+        check(car[0] == 64 && car.length == 2 + car[0] * car[1], "car picture is 64 wide");
+        int[] tiny = SurveyRecord.shrink(img, w, h, 10, 10, 30, 20, SurveyRecord.CAR_THUMB_WIDTH);
+        check(tiny[0] == 20 && tiny[1] == 10, "a small car is never enlarged");
+        check(SurveyRecord.shrink(img, w, h, 700, 0, 800, 10, 64)[0] == 0, "a box off the picture gives nothing");
+
+        SurveyRecord r = new SurveyRecord();
+        r.id = 7; r.time = "2026-12-18T19:40:00+1100"; r.frame = "f1"; r.frameWidth = w; r.frameHeight = h;
+        r.label = CarColour.WHITE; r.app = CarColour.GREY; r.also = new CarColour[]{CarColour.WHITE};
+        r.light = new ColourClassifier.Light(0.45f, 0.31f); r.box = new Box(0.1f, 0.2f, 0.3f, 0.4f);
+        r.band = new int[]{rgb(1, 2, 3), rgb(255, 254, 253)}; r.device = "Pixel \"8\""; r.version = "0.5.4";
+        String j = r.toJson();
+        check(j.startsWith("{\"id\":7,") && j.endsWith("\"}"), "record is one JSON object: " + j);
+        check(j.contains("\"label\":\"WHITE\"") && j.contains("\"app\":\"GREY\"") && j.contains("\"also\":[\"WHITE\"]"), "record has label, read and alternates");
+        check(j.contains("\"band\":\"010203,fffefd\""), "body pixels kept as hex numbers");
+        check(j.contains("Pixel \\\"8\\\""), "quotes are escaped");
+        check(!j.contains("\n"), "one line per record");
+        r.label = null;
+        check(r.toJson().contains("\"label\":null"), "not sure is kept as null");
     }
 
     static int[] scene(int w, int h, int skyDiv, Box box, int[] paint) {
