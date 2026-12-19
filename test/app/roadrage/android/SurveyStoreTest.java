@@ -229,7 +229,14 @@ public final class SurveyStoreTest {
         int n = 600;
         for (int i = 0; i < n; i++) {
             long t = System.nanoTime();
-            s.save(car("f" + i, 0, i % 3 == 0 ? SurveyLabel.GREY : SurveyLabel.WHITE));
+            SurveyRecord r = car("f" + i, 0, i % 3 == 0 ? SurveyLabel.GREY : SurveyLabel.WHITE);
+            // A full-size colour table: sampleBox takes at most about 25 x 17 pixels, here all distinct (worst case).
+            int[] body = new int[425];
+            java.util.Random rnd = new java.util.Random(i);
+            for (int k = 0; k < body.length; k++) body[k] = 0xFF000000 | (rnd.nextInt(256) << 16) | (rnd.nextInt(256) << 8) | rnd.nextInt(256);
+            r.colours = SurveyRecord.histogram(body, body.length);
+            r.samples = body.length;
+            s.save(r);
             s.tally();
             long ms = (System.nanoTime() - t) / 1000000;
             worst = Math.max(worst, ms);
