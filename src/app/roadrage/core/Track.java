@@ -47,15 +47,15 @@ public final class Track {
 
     /**
      * True when this car can be caught for the target colour. Its own colour always counts.
-     * Another colour counts only for a pale car with recent hard-sun evidence that it could be
-     * that colour: the other pale colour (silver and white look alike in sun), or Blue where
-     * blue sky tint was corrected away. Ordinary mixed votes never make a car match twice (RR-020).
+     * Another colour counts when recent frames kept offering it (alsoShare): the other pale colour
+     * or Blue in hard sun, or in any light a colour that came close to winning (0.5.11, Byron's
+     * "when it's tough to tell, give it to something that's close"). A colour seen in a frame or
+     * two isn't enough; it has to keep coming close.
      */
     public boolean matches(CarColour target) {
         CarColour c = colour();
         if (c == target) return true;
-        if (target == null || !isPale(c)) return false;
-        if (!isPale(target) && target != CarColour.BLUE) return false;
+        if (target == null) return false;
         return alsoShare[target.ordinal()] >= ALSO_TRACK_SHARE;
     }
 

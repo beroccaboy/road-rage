@@ -48,6 +48,7 @@ public final class CoreTests {
         mixedVotesAndFading();
         brightSkyOvercast();
         surveyRecord();
+        closeCalls();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -776,5 +777,34 @@ public final class CoreTests {
             if (k[1] > 0 && (k[0] - k[1] / 2 < sr + 12 - 1e-3 || k[0] + k[1] / 2 > g - 12 + 1e-3)) ok = false;
         }
         check(ok, "card fits between the pills at every width");
+    }
+
+    /** 0.5.11: a colour that comes close to winning is offered too, in any light, and a car that keeps offering it can be caught as it. */
+    static void closeCalls() {
+        ColourClassifier.Light cloud = new ColourClassifier.Light(0.45f, 0.20f);
+        int blue = rgb(70, 95, 150), grey = rgb(130, 132, 136), red = rgb(200, 20, 30);
+        int[] tie = new int[200];
+        for (int i = 0; i < tie.length; i++) tie[i] = i < 40 ? blue : grey;   // blue 40 x 2 = 80 votes, grey 160 x 1 = 160
+        ColourClassifier.Result far = ColourClassifier.classify(tie, tie.length, cloud);
+        check(far.colour == CarColour.GREY && !far.couldAlsoBe(CarColour.BLUE), "a colour well behind isn't offered: " + far.colour + alsoText(far));
+        for (int i = 0; i < tie.length; i++) tie[i] = i < 70 ? blue : grey;   // blue 140, grey 130
+        ColourClassifier.Result close = ColourClassifier.classify(tie, tie.length, cloud);
+        check(close.colour == CarColour.BLUE && close.couldAlsoBe(CarColour.GREY), "a blue-grey car under cloud is offered as both: " + close.colour + alsoText(close));
+        check(!close.couldAlsoBe(CarColour.RED), "colours with no votes aren't offered");
+        int[] solid = new int[100];
+        java.util.Arrays.fill(solid, red);
+        check(ColourClassifier.classify(solid, solid.length, cloud).also.length == 0, "a clear red car offers nothing else");
+
+        // A car that keeps coming close to Grey can be caught as Grey; one frame of it isn't enough.
+        Box b = new Box(0.3f, 0.3f, 0.6f, 0.6f);
+        Tracker tr = new Tracker();
+        long t = 0;
+        for (int f = 0; f < 6; f++) tr.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.BLUE, CarColour.GREY)), t += 100);
+        Track car = tr.snapshot().get(0);
+        check(car.matches(CarColour.BLUE) && car.matches(CarColour.GREY) && !car.matches(CarColour.BLACK), "blue-grey car catchable as Blue or Grey only");
+        Tracker once = new Tracker();
+        once.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.BLUE, CarColour.GREY)), 100);
+        for (int f = 0; f < 5; f++) once.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.BLUE)), 200 + f * 100);
+        check(!once.snapshot().get(0).matches(CarColour.GREY), "a close call seen once doesn't stick");
     }
 }

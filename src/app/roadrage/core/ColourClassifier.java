@@ -12,7 +12,8 @@ public final class ColourClassifier {
         /** Share of the weighted vote that the winning colour got, 0..1. */
         public final float share;
         /**
-         * In hard sun only: other colours the car could also be when the game isn't sure.
+         * Other colours the car could also be when the game isn't sure: the other pale colour or
+         * Blue in hard sun, and in any light a colour that came close to winning (CLOSE_SHARE).
          * The other pale colour (silver and white look alike to the camera), and Blue when the
          * sky-tint correction is what turned a Blue reading pale. Empty otherwise.
          */
@@ -48,7 +49,7 @@ public final class ColourClassifier {
     }
 
     /** Which version of these colour rules is running, written with survey records. Change it when the rules change. */
-    public static final String VERSION = "0.5.3";
+    public static final String VERSION = "0.5.11";
 
     private ColourClassifier() {}
 
@@ -74,6 +75,12 @@ public final class ColourClassifier {
     static final float BLUE_PAINT_SATURATION = 0.70f;
     /** In sun, the other pale colour counts too when it has at least this share of the winner's votes. */
     static final float ALSO_PALE_SHARE = 0.20f;
+    /**
+     * Close calls count, in any light: a colour with at least this share of the winner's votes is
+     * also offered. Byron's rule from the street: "when it's tough to tell, give it to something
+     * that's close". On his first 50 Sydney cars this took the game from 38 to 43 of 49 (0.5.11).
+     */
+    public static final float CLOSE_SHARE = 0.75f;
 
     /**
      * How bright the whole scene is, 0..1: the middle brightness of a coarse grid over the frame.
@@ -176,6 +183,17 @@ public final class ColourClassifier {
         if (h < 165f) return CarColour.GREEN;
         if (h < 255f) return CarColour.BLUE;
         return CarColour.PURPLE;
+    }
+
+    /** Adds every colour whose votes come within CLOSE_SHARE of the winner's, after the sun alternates. */
+    static CarColour[] withClose(CarColour[] also, float[] votes, int best) {
+        java.util.List<CarColour> out = new java.util.ArrayList<>(java.util.Arrays.asList(also));
+        for (int i = 0; i < votes.length; i++) {
+            if (i == best || votes[i] <= 0f || votes[i] < CLOSE_SHARE * votes[best]) continue;
+            CarColour c = CarColour.values()[i];
+            if (!out.contains(c)) out.add(c);
+        }
+        return out.size() == also.length ? also : out.toArray(new CarColour[0]);
     }
 
     /** Hue in degrees 0..360. */
@@ -285,6 +303,7 @@ public final class ColourClassifier {
             else if (pale) also = new CarColour[] { other };
             else if (blue) also = new CarColour[] { CarColour.BLUE };
         }
+        also = withClose(also, votes, best);
         return new Result(winner, total == 0 ? 0f : votes[best] / total, also);
     }
 
