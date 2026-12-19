@@ -33,6 +33,7 @@ public final class SurveyStoreTest {
         cleanupEvenIfReadFails();
         unlistableFolder();
         tallyAndOther();
+        bigSession();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -217,5 +218,25 @@ public final class SurveyStoreTest {
         SurveyStore again = new SurveyStore(d[0], d[1]);
         again.load("x");
         check(again.tally()[0] == 2 && again.tally()[1] == 1, "tally survives a relaunch");
+    }
+
+    /** How long saves take as a session grows (CP17 note). Reported, not checked: it depends on the machine. */
+    static void bigSession() throws Exception {
+        File[] d = fresh("big");
+        SurveyStore s = new SurveyStore(d[0], d[1]);
+        s.load("x");
+        long worst = 0, last = 0;
+        int n = 600;
+        for (int i = 0; i < n; i++) {
+            long t = System.nanoTime();
+            s.save(car("f" + i, 0, i % 3 == 0 ? SurveyLabel.GREY : SurveyLabel.WHITE));
+            s.tally();
+            long ms = (System.nanoTime() - t) / 1000000;
+            worst = Math.max(worst, ms);
+            if (i == n - 1) last = ms;
+        }
+        check(s.count() == n && lines(new File(d[0], "survey/records.jsonl")).size() == n, "a long session keeps every car");
+        System.out.println("big session: " + n + " cars, last save " + last + " ms, worst " + worst + " ms, file "
+                + new File(d[0], "survey/records.jsonl").length() / 1024 + " KB");
     }
 }

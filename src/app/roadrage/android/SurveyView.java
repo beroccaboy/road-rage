@@ -28,7 +28,7 @@ final class SurveyView extends View {
         void onFreeze();
         void onUnfreeze();
         void onLabel(SurveyActivity.Frame f, Detection d, SurveyLabel label, String otherName, String via);
-        void onOther(SurveyActivity.Frame f, Detection d);
+        void onOther(SurveyActivity.Frame f, Detection d, String via);
         void onSend();
         void onClearAsked();
         void onWeather();
@@ -49,10 +49,17 @@ final class SurveyView extends View {
     private int saved, right, wrong;
     /** True when the picture was frozen by tapping a car: back to the camera once it's labelled. */
     private boolean shot;
+    /** A blind shot hides the app's read until the tester has picked (RR-028): every BLIND_EVERY-th car tapped. */
+    private static final int BLIND_EVERY = 8;
+    private boolean blind;
+    private int shots;
+    /** The car whose answer is being saved: no more answers for it until the save lands or fails (RR-029). */
+    private Detection pending;
     private String flash;
     private long flashUntil;
     private String weather = "";
-    private final RectF sendBtn = new RectF(), clearBtn = new RectF(), backBtn = new RectF(), rightBtn = new RectF(), weatherBtn = new RectF();
+    private final RectF sendBtn = new RectF(), clearBtn = new RectF(), backBtn = new RectF(), rightBtn = new RectF(),
+            silverBtn = new RectF(), weatherBtn = new RectF();
     private final RectF[] swatches = new RectF[COLOURS.length + 1];
 
     SurveyView(Context c, Listener listener) {
@@ -94,6 +101,8 @@ final class SurveyView extends View {
     void freeze(SurveyActivity.Frame f) {
         frozen = f;
         selected = null;
+        pending = null;
+        blind = false;
         labelled.clear();
         if (frozenBitmap != null) frozenBitmap.recycle();
         frozenBitmap = Bitmap.createBitmap(f.argb, f.width, f.height, Bitmap.Config.ARGB_8888);
@@ -103,19 +112,28 @@ final class SurveyView extends View {
     void unfreeze() {
         frozen = null;
         shot = false;
+        blind = false;
+        pending = null;
         selected = null;
         labelled.clear();
         if (frozenBitmap != null) { frozenBitmap.recycle(); frozenBitmap = null; }
         invalidate();
     }
 
+    /** An answer for this car is on its way to storage. */
+    void setPending(SurveyActivity.Frame f, Detection d) { if (f == frozen) { pending = d; invalidate(); } }
+
+    /** The save failed: the car can be answered again. */
+    void saveFailed(SurveyActivity.Frame f, Detection d) { if (f == frozen && pending == d) { pending = null; invalidate(); } }
+
     void markLabelled(SurveyActivity.Frame f, Detection d, SurveyLabel label) {
         if (f != frozen) return; // saved after the tester moved on: nothing to mark on screen
         labelled.put(d, label);
-        selected = null;
+        if (pending == d) pending = null;
+        if (selected == d) selected = null; // multi-car mode: keep a newer selection (RR-029)
         if (shot) {
             String app = d.colour.label;
-            flash = label == null ? "Not sure: skipped"
+            flash = label == null ? "Saved, unscored (app said " + app + ")"
                     : label.game == d.colour ? "\u2713 Right: " + label.label
                     : label == SurveyLabel.OTHER ? "Saved as Other (app said " + app + ")"
                     : "\u2717 App said " + app + ", really " + label.label;
@@ -192,6 +210,10 @@ final class SurveyView extends View {
         line.setStrokeWidth((sel ? 5 : 3) * dp);
         line.setColor(sel ? 0xFFFFD320 : isDone ? 0xFF2E9E4A : 0xFFFFFFFF);
         c.drawRoundRect(r, 8 * dp, 8 * dp, line);
+        // The app's read is written over cars only when labelling several in a frozen picture.
+        // On the live picture and a tapped car it shows in the question, or not at all for a
+        // blind shot, so the tester isn't led by it (RR-028).
+        if (frozen == null || shot) return;
         StringBuilder s = new StringBuilder(d.colour.label);
         for (CarColour a : d.also) s.append("/").append(a.label);
         if (isDone) s.insert(0, "\u2713 " + (done == null ? "Not sure" : done.label) + "  (app: ").append(")");
@@ -211,12 +233,25 @@ final class SurveyView extends View {
         float rowTop = y - 30 * dp, rightH = 56 * dp, rightTop = rowTop - rightH - 12 * dp;
         fill.setColor(0xE60B1220);
         c.drawRect(0, rightTop - 44 * dp, w, h, fill);
-        StringBuilder think = new StringBuilder("I think it's ").append(selected.colour.label);
-        for (CarColour a : selected.also) think.append(" (or ").append(a.label).append(')');
-        label(c, think.append(". Am I right?").toString(), side, rightTop - 14 * dp, 18, 0xFFFFFFFF, Paint.Align.LEFT, true);
-        float rw = Math.min(w - 2 * side, 360 * dp);
-        button(c, rightBtn, side, rightTop, rw, rightH, "\u2713 Right", 0xFF2E9E4A, 0xFFFFFFFF);
-        label(c, "Wrong? Tap its real colour:", side, y - 10 * dp, 15, 0xFFCCD6E4, Paint.Align.LEFT, false);
+        boolean busy = pending != null;
+        if (blind) {
+            rightBtn.setEmpty();
+            silverBtn.setEmpty();
+            label(c, "What colour is it? (the app's guess shows after)", side, rightTop + rightH - 8 * dp, 18, 0xFFFFFFFF, Paint.Align.LEFT, true);
+            label(c, busy ? "Saving\u2026" : "Tap its real colour:", side, y - 10 * dp, 15, 0xFFCCD6E4, Paint.Align.LEFT, false);
+        } else {
+            // Ask about the app's main read only; alternates aren't offered as "right" (RR-028).
+            label(c, "I think it's " + selected.colour.label + ".", side, rightTop - 14 * dp, 18, 0xFFFFFFFF, Paint.Align.LEFT, true);
+            float rw = Math.min((w - 2 * side - gap) / 2, 260 * dp);
+            int yes = busy ? 0xFF4A5A70 : 0xFF2E9E4A;
+            button(c, rightBtn, side, rightTop, rw, rightH, "\u2713 Yes, " + selected.colour.label, yes, 0xFFFFFFFF);
+            if (selected.colour == CarColour.GREY) {
+                button(c, silverBtn, side + rw + gap * 2, rightTop, rw, rightH, "\u2713 Yes, Silver", yes, 0xFFFFFFFF);
+            } else {
+                silverBtn.setEmpty();
+            }
+            label(c, busy ? "Saving\u2026" : "No? Tap its real colour:", side, y - 10 * dp, 15, 0xFFCCD6E4, Paint.Align.LEFT, false);
+        }
         for (int i = 0; i < n; i++) {
             float x = side + i * (bw + gap);
             swatches[i].set(x, y, x + bw, y + bh);
@@ -266,26 +301,39 @@ final class SurveyView extends View {
             if (y <= 52 * dp) return true;
             Detection hit = carAt(live, x, y);
             listener.onFreeze();
-            if (frozen != null && hit != null && frozen.found.contains(hit)) { selected = hit; shot = true; }
+            if (frozen != null && hit != null && frozen.found.contains(hit)) {
+                selected = hit;
+                shot = true;
+                blind = ++shots % BLIND_EVERY == 0;
+            }
             invalidate();
             return true;
         }
         if (backBtn.contains(x, y)) { listener.onUnfreeze(); return true; }
         if (selected != null) {
+            boolean onPanel = rightBtn.contains(x, y) || silverBtn.contains(x, y);
+            for (RectF r : swatches) onPanel |= r.contains(x, y);
+            if (onPanel && pending != null) return true; // still saving this car's answer (RR-029)
             if (rightBtn.contains(x, y)) {
                 SurveyLabel as = SurveyLabel.of(selected.colour);
                 if (as != null) listener.onLabel(frozen, selected, as, "", "right");
                 return true;
             }
+            if (silverBtn.contains(x, y)) {
+                listener.onLabel(frozen, selected, SurveyLabel.SILVER, "", "right");
+                return true;
+            }
+            String via = blind ? "blind" : "pick";
             for (int i = 0; i < swatches.length; i++) {
                 if (swatches[i].contains(x, y)) {
                     SurveyLabel l = i < COLOURS.length ? COLOURS[i] : null;
-                    if (l == SurveyLabel.OTHER) listener.onOther(frozen, selected);
-                    else listener.onLabel(frozen, selected, l, "", "pick");
+                    if (l == SurveyLabel.OTHER) listener.onOther(frozen, selected, via);
+                    else listener.onLabel(frozen, selected, l, "", via);
                     return true;
                 }
             }
         }
+        if (pending != null) return true;
         Detection hit = carAt(frozen, x, y);
         if (hit == null && shot) { listener.onUnfreeze(); return true; } // tapped away: back to the camera
         selected = hit;

@@ -319,17 +319,17 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                 .show();
     }
 
-    @Override public void onOther(final Frame f, final Detection d) {
+    @Override public void onOther(final Frame f, final Detection d, final String via) {
         final EditText name = new EditText(this);
         name.setSingleLine(true);
-        name.setHint("e.g. pearl white-blue");
+        name.setHint("Colour words only, e.g. pearl white-blue");
         name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(30)});
         new AlertDialog.Builder(this)
                 .setTitle("What would you call this colour?")
                 .setView(name)
                 .setPositiveButton("Save", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface dlg, int w) {
-                        onLabel(f, d, SurveyLabel.OTHER, SurveyLabel.cleanName(name.getText().toString()), "pick");
+                        onLabel(f, d, SurveyLabel.OTHER, SurveyLabel.cleanName(name.getText().toString()), via);
                     }
                 })
                 .setNegativeButton("Cancel", null)
@@ -337,6 +337,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
     }
 
     @Override public void onLabel(final Frame f, final Detection d, final SurveyLabel label, final String otherName, final String via) {
+        view.setPending(f, d);
         final SurveyRecord r = new SurveyRecord();
         r.session = runId;
         r.frame = f.id;
@@ -373,6 +374,7 @@ public final class SurveyActivity extends Activity implements SurveyView.Listene
                     });
                 } catch (Exception e) {
                     Log.e(TAG, "Save failed", e);
+                    main.post(new Runnable() { @Override public void run() { view.saveFailed(f, d); } });
                     toast("Couldn't save that one. Try again.");
                 }
             }
