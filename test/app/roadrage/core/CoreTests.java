@@ -806,5 +806,20 @@ public final class CoreTests {
         once.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.BLUE, CarColour.GREY)), 100);
         for (int f = 0; f < 5; f++) once.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.BLUE)), 200 + f * 100);
         check(!once.snapshot().get(0).matches(CarColour.GREY), "a close call seen once doesn't stick");
+        // RR-030: exactly one offering isn't enough, exactly two in a row are.
+        Tracker one = new Tracker();
+        one.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.BLUE)), 100);
+        one.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.BLUE, CarColour.GREY)), 200);
+        Track t1 = one.snapshot().get(0);
+        check(Math.abs(t1.alsoShare[CarColour.GREY.ordinal()] - 0.25f) < 1e-6f && !t1.matches(CarColour.GREY), "one close frame: share 0.25, not catchable as Grey");
+        one.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.BLUE, CarColour.GREY)), 300);
+        check(Math.abs(t1.alsoShare[CarColour.GREY.ordinal()] - 0.4375f) < 1e-6f && t1.matches(CarColour.GREY), "two close frames in a row: share 0.4375, catchable as Grey");
+        // A close candidate that wins one frame adds a primary vote, not alternate share; the two never combine.
+        Tracker flip = new Tracker();
+        flip.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.BLUE, CarColour.GREY)), 100);
+        flip.update(Collections.singletonList(new Detection(b.copy(), 0.8f, CarColour.GREY, CarColour.BLUE)), 200);
+        flip.update(Collections.singletonList(new Detection(b.copy(), 0.9f, CarColour.BLUE)), 300);
+        Track tf = flip.snapshot().get(0);
+        check(tf.colour() == CarColour.BLUE && !tf.matches(CarColour.GREY), "one Grey win plus one Grey offer don't add up to a Grey catch");
     }
 }

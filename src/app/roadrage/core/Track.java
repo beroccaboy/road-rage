@@ -49,8 +49,9 @@ public final class Track {
      * True when this car can be caught for the target colour. Its own colour always counts.
      * Another colour counts when recent frames kept offering it (alsoShare): the other pale colour
      * or Blue in hard sun, or in any light a colour that came close to winning (0.5.11, Byron's
-     * "when it's tough to tell, give it to something that's close"). A colour seen in a frame or
-     * two isn't enough; it has to keep coming close.
+     * "when it's tough to tell, give it to something that's close"). alsoShare moves a quarter of
+     * the way each frame, so from zero one offering gives 0.25 (not enough) and two in a row give
+     * 0.4375 (enough). Primary votes and alternate shares are separate and never added (RR-030).
      */
     public boolean matches(CarColour target) {
         CarColour c = colour();
